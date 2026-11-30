@@ -17,14 +17,22 @@ public sealed class LocalSigningKey
 {
     public LocalSigningKey(IOptions<AuthOptions> options, ISecretProvider secrets)
     {
-        var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var secretName = options.Value.Mode == "Loopa" ? options.Value.Loopa.SigningKeySecretName : options.Value.Local.SigningKeySecretName;
-        if (secretName is { Length: > 0 } name)
-            ecdsa.ImportFromPem(secrets.GetAsync(name, CancellationToken.None).AsTask().GetAwaiter().GetResult());
-        Key = new ECDsaSecurityKey(ecdsa) { KeyId = Convert.ToHexStringLower(SHA256.HashData(ecdsa.ExportSubjectPublicKeyInfo()))[..16] };
+        var ecdsa = LoadP256(options.Value.Mode == "Loopa" ? options.Value.Loopa.SigningKeySecretName : options.Value.Local.SigningKeySecretName, secrets);
+        Key = new ECDsaSecurityKey(ecdsa) { KeyId = KeyIdOf(ecdsa) };
     }
 
     public ECDsaSecurityKey Key { get; }
+
+    /// <summary>Clave P-256 del gestor de secretos (PEM) o, sin nombre configurado, una efímera.</summary>
+    internal static ECDsa LoadP256(string? secretName, ISecretProvider secrets)
+    {
+        var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        if (secretName is { Length: > 0 } name)
+            ecdsa.ImportFromPem(secrets.GetAsync(name, CancellationToken.None).AsTask().GetAwaiter().GetResult());
+        return ecdsa;
+    }
+
+    internal static string KeyIdOf(ECDsa key) => Convert.ToHexStringLower(SHA256.HashData(key.ExportSubjectPublicKeyInfo()))[..16];
 }
 
 public sealed record TokenResponse(

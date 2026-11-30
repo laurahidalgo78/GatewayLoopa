@@ -127,6 +127,10 @@ if (auth.Mode is "Local" or "Loopa")
     {
         builder.Services.AddScoped<LoopaLoginService>();
         builder.Services.AddScoped<LoopaTokenService>();
+        builder.Services.AddScoped<LoopaCommerceService>();
+        builder.Services.Configure<LoopaOfflineBundleOptions>(config.GetSection(LoopaOfflineBundleOptions.Section));
+        builder.Services.AddSingleton<OfflineBundleSigningKey>();
+        builder.Services.AddSingleton<OfflineBundleSealer>();
     }
     builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
         .Configure<LocalSigningKey>((o, key) => o.TokenValidationParameters.IssuerSigningKey = key.Key);
@@ -191,7 +195,7 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
 {
     if (origins.Length == 0) return;
     p.WithOrigins(origins).WithMethods("GET", "POST", "DELETE")
-        .WithHeaders("Authorization", "Content-Type", "Idempotency-Key", CorrelationContext.HeaderName)
+        .WithHeaders("Authorization", "Content-Type", "Idempotency-Key", LoopaCommerceEndpoints.DeviceKeyHeader, CorrelationContext.HeaderName)
         .WithExposedHeaders(CorrelationContext.HeaderName, "Idempotent-Replayed")
         .SetPreflightMaxAge(TimeSpan.FromMinutes(10));
 }));
@@ -280,7 +284,11 @@ app.MapBusinessEndpoints();
 app.MapWebhookEndpoints();
 app.MapAdminEndpoints();
 if (auth.Mode == "Local") app.MapLocalAuthEndpoints();
-if (auth.Mode == "Loopa") app.MapLoopaAuthEndpoints();
+if (auth.Mode == "Loopa")
+{
+    app.MapLoopaAuthEndpoints();
+    app.MapLoopaCommerceEndpoints();
+}
 if (openApiEnabled) app.MapOpenApi("/openapi/{documentName}.json").AllowAnonymous();
 
 app.Lifetime.ApplicationStarted.Register(() => app.Logger.LogInformation(

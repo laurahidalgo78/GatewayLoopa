@@ -17,6 +17,8 @@ La API Gateway consume **SuiteCRM API V8** (JSON:API + OAuth2) como núcleo de d
 | Login | `Core/UseCases/Loopa/LoopaLoginService.cs` | Perfil por rol ACL, comercio activo y sesión |
 | Tokens del gateway | `Api/Security/LoopaTokenService.cs` | JWT ES256 propio + refresh token con rotación |
 | Token por sesión | `Infrastructure/SuiteCrm/Auth/UserSessionTokenSource.cs` | Token de SuiteCRM del usuario, renovado con su refresh token |
+| Comercio | `Infrastructure/SuiteCrm/SuiteCrmCommerceGateway.cs`, `SuiteCrmCatalogGateway.cs` | Parametrización (lista blanca de campos) y catálogo filtrado por comercio |
+| Paquete offline | `Api/Security/OfflineBundleSealer.cs` | JWS ES256 dentro de un JWE ECDH-ES + A256GCM para el dispositivo |
 
 Reglas del cliente:
 
@@ -126,8 +128,8 @@ App/Angular ◀── {access_token (JWT: sub, tid=account_id, sgid, role, scope
 | Perfil (`role`) | Scopes |
 |---|---|
 | `super_admin`, `admin_comercio` | Todos los de Loopa |
-| `contador` | `comercio:read`, `ventas:read`, `pagos:read`, `facturacion:emitir`, `clientes:*`, `casos:*` |
-| `cajero` | `comercio:read`, `productos:read`, `ventas:*`, `facturacion:emitir`, `clientes:*`, `casos:*`, `sync:offline` |
+| `contador` | `comercio:read`, `ventas:read`, `pagos:read`, `facturacion:emitir`, `casos:*` |
+| `cajero` | `comercio:read`, `productos:read`, `ventas:*`, `facturacion:emitir`, `casos:*`, `sync:offline` |
 
 Si un usuario tiene varios roles, sus scopes se suman y `role` es el de mayor precedencia (el orden de la lista).
 
@@ -145,3 +147,53 @@ $env:Auth__Loopa__SigningKeySecretName = "auth/loopa-signing-key" # producción:
 - **Base de datos:**
   - SQL Server: ejecuta `db/sqlserver/003 - Sesiones Loopa.sql`.
   - SQLite de desarrollo: si `apigatewaypay-dev.db` ya existía, bórrala para que se cree la tabla `loopa_sessions`.
+
+## 7. Contexto del comercio (`/api/v1/comercio/*`)
+
+Todo parte del comercio del token (`tid`): el cliente nunca envía el id del comercio. Las lecturas usan el token de SuiteCRM del usuario.
+
+### `GET /api/v1/comercio/parametrizacion` (scope `comercio:read`)
+
+- **Qué devuelve:**
+  - Feature flags: catálogo activo, inventario, propinas, descuentos e IA.
+  - Modo de ventas (`cobro_rapido | catalogo_pos | hibrido`).
+  - Credenciales públicas de Openpay (merchant id, llave pública, ambiente) y la llave Bre-B **enmascarada**.
+  - Datos de la resolución DIAN.
+  - Límites offline, en centavos de COP.
+  - Plan.
+- **Qué nunca devuelve:** `openpay_private_key_c`, `fe_credenciales_api_c` ni `qr_offline_plantilla_emvco_c`. El modelo de dominio no tiene dónde guardarlos.
+- **Cómo la encuentra:** con la relación 1:1 `accounts_lp_lp_parametrizacion_1` desde el comercio del token.
+- **Valores de lista:** se normalizan (`Cobro Rápido` o `Cobro_Rapido` → `cobro_rapido`), así funcionan con las claves de SuiteCRM o con sus etiquetas.
+
+### `GET /api/v1/comercio/offline-bundle` (scope `sync:offline`)
+
+Paquete para el modo contingencia (§5.4): parametrización, plantilla EMVCo y catálogo activo. Va **firmado por el gateway y cifrado para un solo dispositivo**.
+
+1. **Clave del dispositivo:** la app genera un par de claves EC P-256 en almacenamiento seguro y sin exportar la privada (Android Keystore, iOS Keychain/Secure Enclave, WebCrypto con `extractable: false`). Envía la pública en la cabecera `X-Device-Key`: SubjectPublicKeyInfo en base64url.
+2. **Respuesta:** `{ "bundle": "<JWE>", "expiraEn": "...", "kid": "..." }`.
+   - `bundle` es un **JWE compacto** (`alg: ECDH-ES`, `enc: A256GCM`, `cty: JWT`), que contiene un **JWS** (`alg: ES256`, `typ: loopa-offline-bundle+jwt`).
+   - El claim `contenido` lleva `parametrizacion`, `qrOffline` (`plantillaEmvco`, `medios`, `limiteMontoMinor`) y `catalogo` (`completo`, `productos` con `precioMinor` y `porcentajeIva`).
+3. **Verificación en la app** (por ejemplo, con `jose`: `compactDecrypt` y luego `compactVerify`):
+   - Descifra con su clave privada.
+   - Verifica la firma con la **clave pública del gateway embebida en la app** y `aud = loopa-offline-bundle`.
+   - Guarda el JWE tal como llegó y lo vuelve a abrir al usarlo.
+   - Con conexión, descarga de nuevo antes de `exp` (24 h por defecto, `Loopa:OfflineBundle:ValidityHours`).
+
+**Clave de firma:**
+- Secreto `loopa/offline-bundle-signing-key` (PEM EC P-256), configurado en `Loopa:OfflineBundle:SigningKeySecretName`. Es obligatorio en producción.
+- Su clave pública se distribuye con las apps; `openssl ec -in clave.pem -pubout` la extrae.
+- Rotación: publica primero la nueva pública en las apps y después cambia el secreto. El `kid` identifica cuál se usó.
+- En desarrollo, sin secreto, la clave es efímera y cambia en cada reinicio. Para probar la verificación desde un frontend, configura una fija con user-secrets.
+
+**Catálogo:**
+- Se filtra por `account_id_c` del comercio y `activo_c = 1` (§4.2.6). Todo producto sin esos campos, o de otro comercio, se descarta (fail-closed).
+- Por eso los productos de SuiteCRM deben tener `account_id_c`.
+- Máximo `Loopa:OfflineBundle:MaxProducts` (2000). Si hay más, `catalogo.completo = false`.
+- Si `visual_productos_activa_c = 0` (datáfono de monto directo), el paquete no incluye productos.
+
+**Prueba de humo adicional:**
+- Revisa que el filtro por `account_id_c` funcione en `AOS_Products`. Si el log advierte registros descartados, revisa `FilterStyle`.
+- **Impuesto del producto:** `AOS_Products` no tiene campo nativo de impuesto (`vat` solo existe en `AOS_Products_Quotes`).
+  - Se lee de `porcentaje_iva_c`, el campo extendido de `aos_products_cstm` (como en `LP_VentaItems`), y viaja en el paquete como `porcentajeIva`.
+  - Si el atributo no viene, viaja 0 (exento); un valor fuera de 0-100 se rechaza.
+  - Confirma el campo en el diccionario de `aos_products_cstm`, y que todo producto gravado lo tenga diligenciado, para no vender sin IVA por un dato faltante.

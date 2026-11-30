@@ -39,6 +39,9 @@ public static class EnvironmentGuard
                     "Auth:Loopa:SigningKeySecretName es obligatorio en producción (clave de firma persistente).");
                 Require(errors, Uri.TryCreate(c["Auth:Loopa:Issuer"], UriKind.Absolute, out var issuer) && issuer.Scheme == Uri.UriSchemeHttps,
                     "Auth:Loopa:Issuer debe ser una URL https en producción.");
+                // Las apps verifican el paquete offline con la clave pública embebida: debe ser estable.
+                Require(errors, !string.IsNullOrWhiteSpace(c["Loopa:OfflineBundle:SigningKeySecretName"]),
+                    "Loopa:OfflineBundle:SigningKeySecretName es obligatorio en producción (firma del paquete offline).");
             }
             Require(errors, c["Secrets:Provider"] is "Vault" or "File" or "Environment", "Secrets:Provider no puede ser Config en producción.");
             Require(errors, !c.GetSection("DevSecrets").GetChildren().Any(), "La sección DevSecrets debe estar vacía en producción.");

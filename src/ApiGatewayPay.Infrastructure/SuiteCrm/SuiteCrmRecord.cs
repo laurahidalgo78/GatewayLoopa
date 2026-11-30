@@ -20,6 +20,12 @@ public sealed record SuiteCrmRecord(string Type, string Id, IReadOnlyDictionary<
 
     public DateOnly? GetDate(string field) => Read(field, SuiteCrmValues.ReadDate);
 
+    public string? GetKey(string field) => Read(field, SuiteCrmValues.ReadKey);
+
+    public IReadOnlyList<string> GetKeys(string field) => Read(field, SuiteCrmValues.ReadKeys) ?? [];
+
+    public long? GetMinorUnits(string field) => Read(field, SuiteCrmValues.ReadMinorUnits);
+
     private T? Read<T>(string field, Func<JsonElement, T?> read)
     {
         if (!Attributes.TryGetValue(field, out var value)) return default;

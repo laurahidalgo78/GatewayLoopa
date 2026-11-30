@@ -105,6 +105,39 @@ public static class SuiteCrmValues
         throw new FormatException("se esperaba una fecha");
     }
 
+    /// <summary>Valor de lista (enum) normalizado: admite tanto la clave de SuiteCRM como su etiqueta.</summary>
+    public static string? ReadKey(JsonElement e) => ReadString(e) is { } s && NormalizeKey(s) is { Length: > 0 } key ? key : null;
+
+    /// <summary>Multienum: arreglo JSON o el formato interno de SuiteCRM ("^Nequi_QR^,^Daviplata_QR^").</summary>
+    public static IReadOnlyList<string> ReadKeys(JsonElement e) => e.ValueKind switch
+    {
+        JsonValueKind.Array => e.EnumerateArray().Select(ReadKey).OfType<string>().Distinct().ToList(),
+        JsonValueKind.String => (e.GetString() ?? "").Split(',').Select(v => NormalizeKey(v.Trim().Trim('^'))).Where(v => v.Length > 0).Distinct().ToList(),
+        JsonValueKind.Null or JsonValueKind.Undefined => [],
+        _ => throw new FormatException("se esperaba una lista de valores"),
+    };
+
+    /// <summary>Monto en pesos → centavos (unidades mínimas). Más de 2 decimales significativos es un dato inválido, no se redondea.</summary>
+    public static long? ReadMinorUnits(JsonElement e)
+    {
+        if (ReadDecimal(e) is not { } amount) return null;
+        var minor = amount * 100;
+        return minor == decimal.Truncate(minor) ? checked((long)minor) : throw new FormatException("monto con más de 2 decimales");
+    }
+
+    /// <summary>"Cobro Rápido", "Cobro_Rapido" o "cobro rapido" → "cobro_rapido".</summary>
+    public static string NormalizeKey(string value)
+    {
+        var builder = new System.Text.StringBuilder(value.Length);
+        foreach (var c in value.Trim().Normalize(System.Text.NormalizationForm.FormD))
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.NonSpacingMark) continue; // tildes
+            if (char.IsAsciiLetterOrDigit(c)) builder.Append(char.ToLowerInvariant(c));
+            else if (builder.Length > 0 && builder[^1] != '_') builder.Append('_');
+        }
+        return builder.ToString().TrimEnd('_');
+    }
+
     /// <summary>Igualdad semántica entre un atributo devuelto por SuiteCRM y el valor de un filtro.</summary>
     public static bool AreEqual(JsonElement actual, object expected)
     {

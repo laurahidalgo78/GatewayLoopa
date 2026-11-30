@@ -9,7 +9,7 @@ Base de una API de pagos y conexión bancaria **segura por diseño** y **lista p
 ```powershell
 dotnet run --project src/ApiGatewayPay.Api          # http://localhost:8080 (Development: mocks + emisor OAuth2 local)
 ./tools/demo-e2e.ps1                                 # en otra consola: recorre todos los flujos
-dotnet test                                          # 241 tests unitarios + 59 de integración
+dotnet test                                          # 264 tests unitarios + 66 de integración
 ```
 
 En Visual Studio: abre `ApiGatewayPay.sln`, ejecuta el perfil **ApiGatewayPay.Api** y usa `requests.http`.
@@ -45,6 +45,8 @@ En Visual Studio: abre `ApiGatewayPay.sln`, ejecuta el perfil **ApiGatewayPay.Ap
 | `GET /v1/admin/ledger/verify` | `admin:audit` | — |
 | `POST /v1/auth/token`, `/revoke` (solo `Auth:Mode=Local`) | público + rate limit | — |
 | `POST /api/v1/auth/login`, `/refresh`, `/logout` (solo `Auth:Mode=Loopa`, usuarios de SuiteCRM) | público + rate limit | — |
+| `GET /api/v1/comercio/parametrizacion` (Loopa) | `comercio:read` | — |
+| `GET /api/v1/comercio/offline-bundle` (Loopa, cabecera `X-Device-Key`) | `sync:offline` | — |
 | `GET /health` · `GET /ready` | público | — |
 
 Contrato completo: `contracts/openapi.v1.json`, y `/openapi/v1.json` en desarrollo.

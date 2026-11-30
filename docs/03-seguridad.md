@@ -66,6 +66,7 @@
 | `auth/api-key-pepper` | Texto aleatorio | Hash de API keys |
 | `auth/local-signing-key` | PEM EC P-256 (solo emisor local) | Tokens de desarrollo |
 | `auth/loopa-signing-key` | PEM EC P-256 (`Auth:Loopa:SigningKeySecretName`) | Tokens de la App/Portal de Loopa |
+| `loopa/offline-bundle-signing-key` | PEM EC P-256 (`Loopa:OfflineBundle:SigningKeySecretName`); su pública va embebida en las apps | Firma del paquete offline |
 | `backend/oauth-client-secret`, `backend/notify-signing-key` | Credenciales del backend | `HttpBackendAdapter` |
 | `suitecrm/service-client-secret`, `suitecrm/user-client-secret` | Secretos de los clientes OAuth2 de SuiteCRM (client_credentials y password) | `SuiteCrmTokenClient` |
 | `services/{nombre}/…` | Credenciales de cada servicio externo | Solo esa instancia |

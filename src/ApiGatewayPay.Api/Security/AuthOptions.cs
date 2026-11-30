@@ -89,9 +89,8 @@ public static class Scopes
     public const string PlatformKillSwitch = "platform:killswitch";
     public const string PlatformReconciliation = "platform:reconciliation";
 
-    // Loopa (documento técnico §3.2 y §6). Se asignan por perfil en Loopa:Access:Roles.
+    // Loopa: un scope por grupo de endpoints del documento técnico (§6). Se asignan por perfil en Loopa:Access:Roles.
     public const string ComercioRead = "comercio:read";
-    public const string ComercioWrite = "comercio:write";
     public const string ProductosRead = "productos:read";
     public const string ProductosWrite = "productos:write";
     public const string VentasRead = "ventas:read";
@@ -99,18 +98,14 @@ public static class Scopes
     public const string PagosRead = "pagos:read";
     public const string PagosWrite = "pagos:write";
     public const string FacturacionEmitir = "facturacion:emitir";
-    public const string ClientesRead = "clientes:read";
-    public const string ClientesWrite = "clientes:write";
-    public const string CotizacionesRead = "cotizaciones:read";
-    public const string CotizacionesWrite = "cotizaciones:write";
     public const string CasosRead = "casos:read";
     public const string CasosWrite = "casos:write";
     public const string SyncOffline = "sync:offline";
 
     public static readonly string[] Loopa =
     [
-        ComercioRead, ComercioWrite, ProductosRead, ProductosWrite, VentasRead, VentasWrite, PagosRead, PagosWrite,
-        FacturacionEmitir, ClientesRead, ClientesWrite, CotizacionesRead, CotizacionesWrite, CasosRead, CasosWrite, SyncOffline,
+        ComercioRead, ProductosRead, ProductosWrite, VentasRead, VentasWrite, PagosRead, PagosWrite, FacturacionEmitir,
+        CasosRead, CasosWrite, SyncOffline,
     ];
 
     public static readonly string[] All =

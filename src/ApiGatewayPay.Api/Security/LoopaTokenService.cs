@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using ApiGatewayPay.Core.Common;
 using ApiGatewayPay.Core.Ports.Loopa;
 using ApiGatewayPay.Core.UseCases.Loopa;
 using ApiGatewayPay.Infrastructure.Security;
@@ -16,6 +17,18 @@ public static class LoopaClaims
     public const string SecurityGroup = "sgid";
     public const string Role = "role";
     public const string Session = "sid";
+
+    /// <summary>Contexto de Loopa del token. Un token sin sesión de Loopa (API key, OIDC) no opera endpoints de Loopa.</summary>
+    public static LoopaContext GetLoopaContext(this HttpContext http)
+    {
+        var actor = http.GetActor(); // valida sub y tenant (tid = comercio)
+        var user = http.User;
+        if (!Guid.TryParseExact(user.FindFirst(Session)?.Value, "N", out var sessionId) ||
+            user.FindFirst(SecurityGroup)?.Value is not { Length: > 0 } securityGroupId ||
+            user.FindFirst(Role)?.Value is not { Length: > 0 } role)
+            throw AppException.Forbidden("loopa_session_required", "Se requiere una sesión de Loopa.");
+        return new LoopaContext(sessionId, actor.ActorId, actor.TenantId, securityGroupId, role);
+    }
 }
 
 public sealed record LoopaTokenResponse(

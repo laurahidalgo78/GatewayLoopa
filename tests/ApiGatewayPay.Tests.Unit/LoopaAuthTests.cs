@@ -89,7 +89,7 @@ public class LoopaLoginServiceTests
         {
             Roles =
             [
-                new() { Key = "super_admin", AclRoleName = "SuperAdmin Loopa", AllCommerces = true, Scopes = ["comercio:write"] },
+                new() { Key = "super_admin", AclRoleName = "SuperAdmin Loopa", AllCommerces = true, Scopes = ["comercio:read"] },
                 new() { Key = "contador", AclRoleName = "Contador / Auxiliar Facturación", Scopes = ["ventas:read", "pagos:read", "facturacion:emitir"] },
                 new() { Key = "cajero", AclRoleName = "Cajero / Vendedor POS", Scopes = ["ventas:write", "ventas:read"] },
             ],
@@ -277,6 +277,7 @@ public class LoopaConfigurationTests
         ["Auth:Loopa:SigningKeySecretName"] = "auth/loopa-signing-key",
         ["Loopa:Adapter"] = "SuiteCrm",
         ["Loopa:SuiteCrm:BaseUrl"] = "https://crm.loopa.co",
+        ["Loopa:OfflineBundle:SigningKeySecretName"] = "loopa/offline-bundle-signing-key",
     };
 
     [Fact]
@@ -285,6 +286,7 @@ public class LoopaConfigurationTests
 
     [Theory]
     [InlineData("Auth:Loopa:SigningKeySecretName", "")]  // clave efímera
+    [InlineData("Loopa:OfflineBundle:SigningKeySecretName", "")]  // las apps no podrían verificar el paquete
     [InlineData("Auth:Loopa:Issuer", "http://api.loopa.co")]
     [InlineData("Loopa:Adapter", "None")]
     public void Production_rejects_an_incomplete_loopa_issuer(string key, string value)
@@ -335,6 +337,8 @@ internal sealed class FakeCrm
     public TimeSpan? Delay { get; init; }
     public bool RejectRefresh { get; init; }
     public string? UserTokenOverride { get; init; }
+    /// <summary>porcentaje_iva_c del producto "prod-iva" (el otro producto no trae el atributo).</summary>
+    public string ProductTax { get; init; } = "19.00";
     public Action? OnRefresh { get; set; }
     private int _refreshes;
 
@@ -373,6 +377,10 @@ internal sealed class FakeCrm
             "/Api/V8/module/Users/u-cajero/relationships/aclroles" => Data("""[{"type":"ACLRoles","id":"r-cajero"}]"""),
             "/Api/V8/module/ACLRoles/r-cajero" => Data("""{"type":"ACLRoles","id":"r-cajero","attributes":{"name":"Cajero / Vendedor POS"}}"""),
             "/Api/V8/module/Accounts" => Accounts(HttpUtility.ParseQueryString(new Uri(r.Uri).Query)["filter[security_group_id_c][value]"]),
+            "/Api/V8/module/AOS_Products" => Data($$$"""
+                [{"type":"AOS_Products","id":"prod-iva","attributes":{"name":"Café","price":"17500","activo_c":"1","account_id_c":"acc-espiga","porcentaje_iva_c":"{{{ProductTax}}}"}},
+                 {"type":"AOS_Products","id":"prod-sin-iva","attributes":{"name":"Pan","price":"3000","activo_c":"1","account_id_c":"acc-espiga"}}]
+                """),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         };
     }

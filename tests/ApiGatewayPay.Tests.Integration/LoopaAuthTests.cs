@@ -52,6 +52,16 @@ public class LoopaApiFactory : ApiFactory
 
     public Task<HttpResponseMessage> LoginAsync(string username, string password = FakeSuiteCrm.Password) =>
         Anonymous().PostAsJsonAsync("/api/v1/auth/login", new { username, password });
+
+    /// <summary>Cliente con el JWT del gateway de un usuario de comercio.</summary>
+    public async Task<HttpClient> AsAsync(string username)
+    {
+        var login = await LoginAsync(username);
+        login.EnsureSuccessStatusCode();
+        var client = Anonymous();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await login.JsonAsync()).GetProperty("access_token").GetString());
+        return client;
+    }
 }
 
 public class LoopaAuthTests(LoopaApiFactory factory) : IClassFixture<LoopaApiFactory>
@@ -179,7 +189,13 @@ public sealed class FakeSuiteCrm
             Interlocked.Increment(ref _tokenRequests);
             return Token(JsonDocument.Parse(await request.Content!.ReadAsStringAsync()).RootElement);
         }
-        if (request.Headers.Authorization?.Parameter != "svc-token") return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+        var token = request.Headers.Authorization?.Parameter;
+        // Datos del comercio: solo con el token del propio usuario, como cuando SuiteCRM aplica sus roles y grupos.
+        if (path.StartsWith("/Api/V8/module/LP_", StringComparison.Ordinal) || path.StartsWith("/Api/V8/module/AOS_", StringComparison.Ordinal) ||
+            path.Contains("/relationships/accounts_lp_", StringComparison.Ordinal))
+            return token == UserToken("u-cajero") ? CommerceData(path) : new HttpResponseMessage(HttpStatusCode.Unauthorized);
+        // Identidad (usuarios, grupos, roles, cruce de comercios): solo la cuenta de servicio.
+        if (token != "svc-token") return new HttpResponseMessage(HttpStatusCode.Unauthorized);
         return path switch
         {
             "/Api/V8/module/Users/u-cajero/relationships/SecurityGroups" or "/Api/V8/module/Users/u-sinperfil/relationships/SecurityGroups" =>
@@ -192,6 +208,32 @@ public sealed class FakeSuiteCrm
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         };
     }
+
+    /// <summary>Parametrización con secretos (que nunca deben salir del gateway) y catálogo con productos ajenos o inactivos.</summary>
+    private static HttpResponseMessage CommerceData(string path) => path switch
+    {
+        $"/Api/V8/module/Accounts/{LoopaApiFactory.AccountId}/relationships/accounts_lp_lp_parametrizacion_1" =>
+            Data("""[{"type":"LP_LP_Parametrizacion","id":"par-espiga"}]"""),
+        "/Api/V8/module/LP_LP_Parametrizacion/par-espiga" => Data("""
+            {"type":"LP_LP_Parametrizacion","id":"par-espiga","attributes":{"name":"Parametrización La Espiga",
+             "openpay_habilitado_c":"1","openpay_merchant_id_c":"mb-espiga-01","openpay_private_key_c":"sk_test_SECRETO",
+             "openpay_public_key_c":"pk_test_espiga","openpay_ambiente_c":"Sandbox","llave_breb_comercio_c":"3001234567",
+             "fe_habilitada_c":"1","fe_proveedor_tecnologico_c":"Proveedor_Integrado","fe_credenciales_api_c":"token-dian-SECRETO",
+             "fe_prefijo_c":"FE","fe_resolucion_numero_c":"18760000099","fe_rango_inicial_c":"1","fe_rango_final_c":"5000","fe_vigencia_hasta_c":"2027-12-31",
+             "visual_productos_activa_c":"1","control_inventario_c":"1","visual_ventas_modo_c":"Hibrido","habilitar_propinas_c":"1","habilitar_descuentos_c":"0",
+             "ia_habilitada_c":"0","ia_proveedor_c":"","ia_cuota_mensual_c":"","ia_asistente_catalogo_c":"0",
+             "offline_habilitado_c":"1","qr_offline_medios_habilitados_c":"^Nequi_QR^,^Daviplata_QR^",
+             "qr_offline_plantilla_emvco_c":"PLANTILLA-EMVCO-SECRETA","limite_monto_offline_c":"500000.000000",
+             "tipo_negocio_c":"Restaurante_Cafe","plan_adquirido_c":"Plan_Comercio_Pro","fecha_vencimiento_plan_c":"2027-01-01"}}
+            """),
+        "/Api/V8/module/AOS_Products" => Data($$$"""
+            [{"type":"AOS_Products","id":"prod-cafe","attributes":{"name":"Café Huila 300g","part_number":"CF-300","type":"Good","price":"17500.000000",
+              "stock_actual_c":"45","controlar_stock_c":"1","activo_c":"1","account_id_c":"{{{LoopaApiFactory.AccountId}}}","porcentaje_iva_c":"19.00"}},
+             {"type":"AOS_Products","id":"prod-ajeno","attributes":{"name":"De otro comercio","price":"1000","activo_c":"1","account_id_c":"otro-comercio"}},
+             {"type":"AOS_Products","id":"prod-inactivo","attributes":{"name":"Inactivo","price":"1000","activo_c":"0","account_id_c":"{{{LoopaApiFactory.AccountId}}}"}}]
+            """),
+        _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+    };
 
     private static HttpResponseMessage Token(JsonElement body)
     {
