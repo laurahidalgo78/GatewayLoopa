@@ -32,6 +32,11 @@ public class LoopaCommerceTests(LoopaApiFactory factory) : IClassFixture<LoopaAp
         Assert.DoesNotContain("SECRETO", raw, StringComparison.Ordinal);           // llave privada Openpay y credenciales DIAN
         Assert.DoesNotContain("PLANTILLA-EMVCO", raw, StringComparison.Ordinal);   // solo viaja en el paquete offline cifrado
         Assert.DoesNotContain("3001234567", raw, StringComparison.Ordinal);        // llave Bre-B completa
+
+        // Se lee con el token del usuario (SuiteCRM aplica sus roles y grupos), no con la cuenta de servicio.
+        var reads = factory.SuiteCrm.Calls.Where(c => c.Path.Contains("parametrizacion", StringComparison.OrdinalIgnoreCase)).ToList();
+        Assert.NotEmpty(reads);
+        Assert.All(reads, c => Assert.Equal(FakeSuiteCrm.UserToken("u-cajero"), c.Token));
     }
 
     [Fact]

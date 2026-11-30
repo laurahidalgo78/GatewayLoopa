@@ -134,7 +134,7 @@ public class LoopaCommerceServiceTests
         public Task<Catalog> ListActiveProductsAsync(LoopaContext context, int max, CancellationToken ct)
         {
             (Calls, LastMax) = (Calls + 1, max);
-            return Task.FromResult(new Catalog([new CatalogProduct("p1", "Café", "CF", "good", 1_750_000, 10, true, 19m)], Complete: true));
+            return Task.FromResult(new Catalog([new CatalogProduct("p1", "Café", "CF", ProductType.Good, 1_750_000, 10, true, 19m)], Complete: true));
         }
     }
 }

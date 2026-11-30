@@ -199,6 +199,8 @@ public static class InfrastructureServiceCollectionExtensions
                 services.AddScoped<ILoopaSessionStore, EfLoopaSessionStore>();
                 services.AddScoped<ILoopaCommerceGateway, SuiteCrmCommerceGateway>();
                 services.AddScoped<ILoopaCatalogGateway, SuiteCrmCatalogGateway>();
+                services.AddScoped<ILoopaProductGateway, SuiteCrmProductGateway>();
+                services.AddSingleton<ILoopaPublicProfileGateway, SuiteCrmPublicProfileGateway>();
                 services.AddHealthChecks().AddCheck<SuiteCrmHealthCheck>("suitecrm", tags: ["ready"]);
                 break;
             default:

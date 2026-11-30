@@ -34,7 +34,7 @@ public sealed record PlanSettings(string? BusinessType, string? Plan, DateOnly? 
 /// <param name="PriceMinor">Precio de venta en centavos de COP (null si el producto no tiene precio).</param>
 /// <param name="TaxPercentage">Porcentaje de IVA (0-100); 0 si el producto no lo tiene definido.</param>
 public sealed record CatalogProduct(
-    string Id, string Name, string? Sku, string? Type, long? PriceMinor, long? Stock, bool TracksStock, decimal TaxPercentage);
+    string Id, string Name, string? Sku, ProductType? Type, long? PriceMinor, long? Stock, bool TracksStock, decimal TaxPercentage);
 
 /// <param name="Complete">false si el catálogo superó el máximo que cabe en el paquete offline.</param>
 public sealed record Catalog(IReadOnlyList<CatalogProduct> Products, bool Complete);

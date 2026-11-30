@@ -19,6 +19,8 @@ La API Gateway consume **SuiteCRM API V8** (JSON:API + OAuth2) como núcleo de d
 | Token por sesión | `Infrastructure/SuiteCrm/Auth/UserSessionTokenSource.cs` | Token de SuiteCRM del usuario, renovado con su refresh token |
 | Comercio | `Infrastructure/SuiteCrm/SuiteCrmCommerceGateway.cs`, `SuiteCrmCatalogGateway.cs` | Parametrización (lista blanca de campos) y catálogo filtrado por comercio |
 | Paquete offline | `Api/Security/OfflineBundleSealer.cs` | JWS ES256 dentro de un JWE ECDH-ES + A256GCM para el dispositivo |
+| Productos | `Infrastructure/SuiteCrm/SuiteCrmProductGateway.cs`, `SuiteCrmProducts.cs` | Catálogo filtrado y asignado al comercio del token |
+| Micrositio | `Infrastructure/SuiteCrm/SuiteCrmPublicProfileGateway.cs` | Perfil público con lista blanca de campos, URLs https y caché |
 
 Reglas del cliente:
 
@@ -197,3 +199,42 @@ Paquete para el modo contingencia (§5.4): parametrización, plantilla EMVCo y c
   - Se lee de `porcentaje_iva_c`, el campo extendido de `aos_products_cstm` (como en `LP_VentaItems`), y viaja en el paquete como `porcentajeIva`.
   - Si el atributo no viene, viaja 0 (exento); un valor fuera de 0-100 se rechaza.
   - Confirma el campo en el diccionario de `aos_products_cstm`, y que todo producto gravado lo tenga diligenciado, para no vender sin IVA por un dato faltante.
+
+## 8. Catálogo y micrositio público
+
+### `GET / POST / PUT /api/v1/productos`
+
+| Método | Scope | Qué hace |
+|---|---|---|
+| `GET /api/v1/productos?pagina=1&limite=50&activo=true` | `productos:read` | Productos del comercio del token, paginados |
+| `POST /api/v1/productos` | `productos:write` | Crea un producto |
+| `PUT /api/v1/productos/{id}` | `productos:write` | Reemplaza un producto; para retirarlo, `activo: false` (no hay borrado) |
+
+- **Aislamiento:**
+  - Siempre con el token del usuario y filtrando por `account_id_c` del comercio del token.
+  - Al crear, `account_id_c` lo asigna el gateway. El cuerpo no acepta campos de comercio: cualquier campo desconocido da 400.
+  - Un `PUT` sobre un producto de otro comercio responde 404, igual que uno inexistente, y nunca llega a SuiteCRM.
+- **Cuerpo:** `nombre`, `sku`, `tipo` (`bien | servicio`), `precioMinor`, `costoMinor`, `porcentajeIva` (0-100, hasta 2 decimales), `stock`, `controlaStock`, `activo`.
+  - Montos en centavos de COP.
+  - Con `controlaStock: true`, `stock` es obligatorio.
+  - Los textos no admiten `<` `>` ni caracteres de control, porque se muestran en el micrositio.
+- **Costo (`costoMinor`):** solo se devuelve a quien tiene `productos:write`, porque revela el margen.
+- **Imágenes:** la "subida de imágenes" del documento necesita el almacenamiento S3/CDN, que no tiene contrato todavía. Queda pendiente.
+
+### `GET /api/public/v1/perfil/{slug}` (sin autenticación)
+
+Datos del micrositio `loopa.co/t/{slug}`. La respuesta se arma con:
+- **LP_PerfilEmpresa:** enlace, QR, pago QR web, si se muestran productos.
+- **Accounts:** nombre y WhatsApp comercial.
+- **Bloque de perfil de LP_Parametrizacion:** descripción, servicios, ubicación, logo, banner y galería.
+- **Productos activos**, si `mostrar_productos_c = 1`.
+
+**Seguridad:**
+- **Cuenta de servicio:** es anónimo, así que no hay token de usuario. Todo el filtrado lo hace el gateway: slug exacto, solo `publicado_c = 1` y lista blanca de campos.
+- **Datos que nunca salen:** identificadores internos, grupo de seguridad, credenciales, plantilla EMVCo, llave Bre-B, stock y costo.
+- **URLs:** solo pasan las https absolutas. Un `javascript:`, `data:` o `http:` guardado en SuiteCRM se descarta. La galería admite el JSON con entidades HTML (`&quot;`) que guarda SuiteCRM.
+- **Respuestas iguales:** un slug inválido, inexistente o no publicado responde 404, sin distinguir entre ellos.
+- **Límite de peticiones:** `RateLimiting:PublicPerMinute` (120 por IP y minuto).
+- **Caché:** los perfiles publicados se guardan en memoria `Loopa:PublicProfile:CacheSeconds` (60 s); los slugs inexistentes no se guardan.
+- **Horarios:** el documento los menciona (§3.1), pero no define el campo. Quedan pendientes.
+- **CORS:** el dominio del micrositio debe estar en `Cors:AllowedOrigins`.

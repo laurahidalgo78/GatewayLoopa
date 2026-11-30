@@ -9,6 +9,16 @@ public sealed class LoopaOptions
     /// <summary>None (integración Loopa desactivada) | SuiteCrm</summary>
     public string Adapter { get; set; } = "None";
     public SuiteCrmOptions SuiteCrm { get; set; } = new();
+    public LoopaPublicProfileOptions PublicProfile { get; set; } = new();
+}
+
+/// <summary>Micrositio público (GET /api/public/v1/perfil/{slug}).</summary>
+public sealed class LoopaPublicProfileOptions
+{
+    /// <summary>Un perfil publicado se sirve desde memoria este tiempo: el tráfico de internet no llega a SuiteCRM en cada visita.</summary>
+    public int CacheSeconds { get; set; } = 60;
+
+    public int MaxProducts { get; set; } = 200;
 }
 
 /// <summary>Conexión con SuiteCRM API V8 (JSON:API + OAuth2). Los secretos se referencian por nombre, nunca por valor.</summary>

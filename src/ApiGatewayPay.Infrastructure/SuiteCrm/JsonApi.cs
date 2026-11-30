@@ -69,9 +69,13 @@ public static partial class JsonApi
 
     public static bool IsValidId(string? id) => id is not null && Id().IsMatch(id);
 
+    /// <summary>
+    /// "id" nunca es un atributo (es el del recurso). "type" sí puede serlo: AOS_Products lo usa (Good/Service) en el contrato,
+    /// aunque JSON:API lo desaconseje.
+    /// </summary>
     public static void EnsureFieldName(string field)
     {
-        if (!FieldName().IsMatch(field) || field is "id" or "type")
+        if (!FieldName().IsMatch(field) || field is "id")
             throw new ArgumentException($"Nombre de campo de SuiteCRM inválido: {field}", nameof(field));
     }
 

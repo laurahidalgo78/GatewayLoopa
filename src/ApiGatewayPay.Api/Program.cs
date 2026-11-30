@@ -128,6 +128,8 @@ if (auth.Mode is "Local" or "Loopa")
         builder.Services.AddScoped<LoopaLoginService>();
         builder.Services.AddScoped<LoopaTokenService>();
         builder.Services.AddScoped<LoopaCommerceService>();
+        builder.Services.AddScoped<LoopaProductService>();
+        builder.Services.AddScoped<LoopaPublicProfileService>();
         builder.Services.Configure<LoopaOfflineBundleOptions>(config.GetSection(LoopaOfflineBundleOptions.Section));
         builder.Services.AddSingleton<OfflineBundleSigningKey>();
         builder.Services.AddSingleton<OfflineBundleSealer>();
@@ -184,6 +186,9 @@ builder.Services.AddRateLimiter(o =>
         _ => new SlidingWindowRateLimiterOptions { PermitLimit = rl.GetValue("MoneyPerMinute", 30), Window = TimeSpan.FromMinutes(1), SegmentsPerWindow = 6, QueueLimit = 0 }));
     o.AddPolicy("webhooks", ctx => RateLimitPartition.GetFixedWindowLimiter("wh:" + ctx.Connection.RemoteIpAddress,
         _ => new FixedWindowRateLimiterOptions { PermitLimit = rl.GetValue("WebhooksPerMinute", 600), Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    // Endpoints anónimos de internet (micrositio): por IP, para que nadie use el gateway para barrer SuiteCRM.
+    o.AddPolicy("public", ctx => RateLimitPartition.GetFixedWindowLimiter("public:" + ctx.Connection.RemoteIpAddress,
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = rl.GetValue("PublicPerMinute", 120), Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 
     static string PartitionKey(HttpContext ctx) =>
         ctx.User.FindFirst("sub")?.Value is { } sub ? "sub:" + sub : "ip:" + ctx.Connection.RemoteIpAddress;
@@ -194,7 +199,7 @@ var origins = config.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
 builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
 {
     if (origins.Length == 0) return;
-    p.WithOrigins(origins).WithMethods("GET", "POST", "DELETE")
+    p.WithOrigins(origins).WithMethods("GET", "POST", "PUT", "DELETE")
         .WithHeaders("Authorization", "Content-Type", "Idempotency-Key", LoopaCommerceEndpoints.DeviceKeyHeader, CorrelationContext.HeaderName)
         .WithExposedHeaders(CorrelationContext.HeaderName, "Idempotent-Replayed")
         .SetPreflightMaxAge(TimeSpan.FromMinutes(10));
@@ -288,6 +293,7 @@ if (auth.Mode == "Loopa")
 {
     app.MapLoopaAuthEndpoints();
     app.MapLoopaCommerceEndpoints();
+    app.MapLoopaCatalogEndpoints();
 }
 if (openApiEnabled) app.MapOpenApi("/openapi/{documentName}.json").AllowAnonymous();
 

@@ -1,0 +1,178 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Web;
+using ApiGatewayPay.Infrastructure.Crypto;
+
+namespace ApiGatewayPay.Tests.Integration;
+
+/// <summary>
+/// SuiteCRM simulado a nivel HTTP:
+/// - grants OAuth2 y relaciones nativas de usuarios (Users → SecurityGroups / ACLRoles), solo con la cuenta de servicio;
+/// - comercio, parametrización con secretos que nunca deben salir del gateway, perfiles públicos y catálogo con productos
+///   ajenos o inactivos que el gateway debe descartar;
+/// - alta y edición de registros.
+/// Registra qué token usó cada llamada: así se verifica qué datos se leen con el token del usuario y cuáles con la cuenta de servicio.
+/// </summary>
+public sealed class FakeSuiteCrm
+{
+    public const string Password = "Clave-Correcta-1";
+    public const string ServiceToken = "svc-token";
+    public const string CreatedId = "prod-nuevo";
+    private const string VndApi = "application/vnd.api+json";
+    private const string AccountPath = $"/Api/V8/module/Accounts/{LoopaApiFactory.AccountId}";
+    private const string SettingsRelationshipPath = $"{AccountPath}/relationships/accounts_lp_lp_parametrizacion_1";
+
+    private static readonly Dictionary<string, (string UserId, string AclRole)> Users = new()
+    {
+        ["cajero@espiga"] = ("u-cajero", "Cajero / Vendedor POS"),
+        ["admin@espiga"] = ("u-admin", "Administrador de Comercio"),
+        ["sinperfil@espiga"] = ("u-sinperfil", "Ventas Generales"),
+    };
+
+    private readonly ConcurrentQueue<SuiteCrmCall> _calls = new();
+    private int _tokenRequests;
+
+    public int TokenRequests => Volatile.Read(ref _tokenRequests);
+
+    public IReadOnlyList<SuiteCrmCall> Calls => [.. _calls];
+
+    public static string UserToken(string userId) =>
+        "eyJhbGciOiJSUzI1NiJ9." + Base64Url.Encode(Encoding.UTF8.GetBytes($$"""{"sub":"{{userId}}"}""")) + ".firma";
+
+    private async Task<HttpResponseMessage> RouteAsync(HttpRequestMessage request)
+    {
+        var path = request.RequestUri!.AbsolutePath;
+        var body = request.Content is null ? null : await request.Content.ReadAsStringAsync();
+        if (path == "/Api/access_token")
+        {
+            Interlocked.Increment(ref _tokenRequests);
+            return Token(JsonDocument.Parse(body!).RootElement);
+        }
+
+        var token = request.Headers.Authorization?.Parameter;
+        _calls.Enqueue(new SuiteCrmCall(request.Method.Method, path, token, body));
+        var isUser = Users.Values.Any(u => UserToken(u.UserId) == token);
+        // Los módulos de identidad son de administración: un usuario de comercio no puede leerlos.
+        if (token != ServiceToken && (!isUser || path.StartsWith("/Api/V8/module/Users/", StringComparison.Ordinal)))
+            return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+
+        var query = HttpUtility.ParseQueryString(request.RequestUri.Query);
+        return (request.Method.Method, path) switch
+        {
+            ("GET", var p) when p.StartsWith("/Api/V8/module/Users/", StringComparison.Ordinal) => Identity(p),
+            ("GET", "/Api/V8/module/Accounts") => Data(query["filter[security_group_id_c][value]"] == LoopaApiFactory.SecurityGroupId ? $"[{Account}]" : "[]"),
+            ("GET", AccountPath) => Data(Account),
+            ("GET", SettingsRelationshipPath) => Data("""[{"type":"LP_LP_Parametrizacion","id":"par-espiga"}]"""),
+            ("GET", "/Api/V8/module/LP_LP_Parametrizacion/par-espiga") => Data(Settings),
+            ("GET", "/Api/V8/module/LP_LP_PerfilEmpresa") => Data(Profiles(query["filter[slug_url_c][value]"])),
+            ("GET", "/Api/V8/module/AOS_Products") => Data($"[{Cafe},{ForeignProduct},{InactiveProduct}]"),
+            ("GET", "/Api/V8/module/AOS_Products/prod-cafe") => Data(Cafe),
+            ("GET", "/Api/V8/module/AOS_Products/prod-ajeno") => Data(ForeignProduct),
+            ("POST", "/Api/V8/module") => Write(HttpStatusCode.Created, body!, CreatedId),
+            ("PATCH", "/Api/V8/module") => Write(HttpStatusCode.OK, body!, null),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+        };
+    }
+
+    private static HttpResponseMessage Identity(string path)
+    {
+        var parts = path.Split('/'); // "", Api, V8, module, Users, {id}, relationships, {enlace}
+        var user = Users.Values.FirstOrDefault(u => parts.Length == 8 && u.UserId == parts[5]);
+        if (user.UserId is null) return new HttpResponseMessage(HttpStatusCode.NotFound);
+        return parts[7] switch
+        {
+            "SecurityGroups" => Data($$$"""[{"type":"SecurityGroups","id":"{{{LoopaApiFactory.SecurityGroupId}}}","attributes":{"name":"SG_COMERCIO_900123456"}}]"""),
+            "aclroles" => Data($$$"""[{"type":"ACLRoles","id":"r-{{{user.UserId}}}","attributes":{"name":"{{{user.AclRole}}}"}}]"""),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+        };
+    }
+
+    private const string Account = $$$"""
+        {"type":"Accounts","id":"{{{LoopaApiFactory.AccountId}}}","attributes":{"name":"Panadería La Espiga",
+         "security_group_id_c":"{{{LoopaApiFactory.SecurityGroupId}}}","estado_comercio_c":"Activo","whatsapp_comercial_c":"57 310 555 0101"}}
+        """;
+
+    /// <summary>Incluye secretos (llave privada, credenciales DIAN, plantilla EMVCo) y una URL peligrosa (banner).</summary>
+    private const string Settings = """
+        {"type":"LP_LP_Parametrizacion","id":"par-espiga","attributes":{"name":"Parametrización La Espiga",
+         "openpay_habilitado_c":"1","openpay_merchant_id_c":"mb-espiga-01","openpay_private_key_c":"sk_test_SECRETO",
+         "openpay_public_key_c":"pk_test_espiga","openpay_ambiente_c":"Sandbox","llave_breb_comercio_c":"3001234567",
+         "fe_habilitada_c":"1","fe_proveedor_tecnologico_c":"Proveedor_Integrado","fe_credenciales_api_c":"token-dian-SECRETO",
+         "fe_prefijo_c":"FE","fe_resolucion_numero_c":"18760000099","fe_rango_inicial_c":"1","fe_rango_final_c":"5000","fe_vigencia_hasta_c":"2027-12-31",
+         "visual_productos_activa_c":"1","control_inventario_c":"1","visual_ventas_modo_c":"Hibrido","habilitar_propinas_c":"1","habilitar_descuentos_c":"0",
+         "ia_habilitada_c":"0","ia_proveedor_c":"","ia_cuota_mensual_c":"","ia_asistente_catalogo_c":"0",
+         "offline_habilitado_c":"1","qr_offline_medios_habilitados_c":"^Nequi_QR^,^Daviplata_QR^",
+         "qr_offline_plantilla_emvco_c":"PLANTILLA-EMVCO-SECRETA","limite_monto_offline_c":"500000.000000",
+         "tipo_negocio_c":"Restaurante_Cafe","plan_adquirido_c":"Plan_Comercio_Pro","fecha_vencimiento_plan_c":"2027-01-01",
+         "descripcion_negocio_c":"Panadería artesanal desde 1998","servicios_descripcion_c":"Pan, café y repostería",
+         "ubicacion_direccion_c":"Carrera 7 # 72-10, Bogotá","ubicacion_latitud_c":"4.6560","ubicacion_longitud_c":"-74.0560",
+         "ubicacion_maps_url_c":"https://maps.example.com/?q=4.6560,-74.0560",
+         "logo_url_c":"https://cdn.loopa.example/espiga/logo.png","banner_url_c":"javascript:alert(1)",
+         "imagenes_galeria_json_c":"[&quot;https://cdn.loopa.example/espiga/1.png&quot;,&quot;http://inseguro.example/2.png&quot;]"}}
+        """;
+
+    private const string Cafe = $$$"""
+        {"type":"AOS_Products","id":"prod-cafe","attributes":{"name":"Café Huila 300g","description":"Café de origen Huila","part_number":"CF-300",
+         "type":"Good","price":"17500.000000","cost":"10000.000000","stock_actual_c":"45","controlar_stock_c":"1","activo_c":"1",
+         "account_id_c":"{{{LoopaApiFactory.AccountId}}}","porcentaje_iva_c":"19.00"}}
+        """;
+
+    private const string ForeignProduct =
+        """{"type":"AOS_Products","id":"prod-ajeno","attributes":{"name":"De otro comercio","price":"1000","activo_c":"1","account_id_c":"otro-comercio"}}""";
+
+    private const string InactiveProduct = $$$"""
+        {"type":"AOS_Products","id":"prod-inactivo","attributes":{"name":"Inactivo","price":"1000","activo_c":"0","account_id_c":"{{{LoopaApiFactory.AccountId}}}"}}
+        """;
+
+    private static string Profiles(string? slug)
+    {
+        static string Profile(string slug, string published) => $$$"""
+            [{"type":"LP_LP_PerfilEmpresa","id":"perfil-{{{slug}}}","attributes":{"slug_url_c":"{{{slug}}}",
+              "enlace_pagina_c":"https://loopa.example/t/{{{slug}}}","qr_micrositio_url_c":"https://cdn.loopa.example/qr/{{{slug}}}.png",
+              "publicado_c":"{{{published}}}","mostrar_productos_c":"1","permitir_pago_qr_web_c":"1","account_id_c":"{{{LoopaApiFactory.AccountId}}}"}}]
+            """;
+        return slug switch
+        {
+            "panaderia-la-espiga" => Profile(slug, "1"),
+            "perfil-oculto" => Profile(slug, "0"),
+            _ => "[]",
+        };
+    }
+
+    /// <summary>Alta (POST) o edición (PATCH): devuelve el recurso recibido, con id nuevo si es un alta.</summary>
+    private static HttpResponseMessage Write(HttpStatusCode status, string body, string? newId)
+    {
+        var data = JsonNode.Parse(body)!["data"]!.AsObject();
+        if (newId is not null) data["id"] = newId;
+        return Json(status, new JsonObject { ["data"] = data.DeepClone() }.ToJsonString(), VndApi);
+    }
+
+    private static HttpResponseMessage Token(JsonElement body)
+    {
+        var grant = body.GetProperty("grant_type").GetString();
+        if (grant == "client_credentials" && body.GetProperty("client_secret").GetString() == "svc-secret") return TokenResponse(ServiceToken, null);
+        if (grant == "password" && body.GetProperty("client_secret").GetString() == "user-secret" && body.GetProperty("password").GetString() == Password &&
+            Users.TryGetValue(body.GetProperty("username").GetString()!, out var user))
+            return TokenResponse(UserToken(user.UserId), "refresh-" + user.UserId);
+        return Json(HttpStatusCode.Unauthorized, """{"error":"invalid_grant"}""", "application/json");
+    }
+
+    private static HttpResponseMessage Data(string data) => Json(HttpStatusCode.OK, $$"""{"data":{{data}}}""", VndApi);
+
+    private static HttpResponseMessage TokenResponse(string access, string? refresh) => Json(HttpStatusCode.OK,
+        JsonSerializer.Serialize(new Dictionary<string, object?> { ["token_type"] = "Bearer", ["expires_in"] = 3600, ["access_token"] = access, ["refresh_token"] = refresh }),
+        "application/json");
+
+    private static HttpResponseMessage Json(HttpStatusCode status, string body, string mediaType) =>
+        new(status) { Content = new StringContent(body, Encoding.UTF8, mediaType) };
+
+    public sealed class Handler(FakeSuiteCrm crm) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => crm.RouteAsync(request);
+    }
+}
+
+public sealed record SuiteCrmCall(string Method, string Path, string? Token, string? Body);

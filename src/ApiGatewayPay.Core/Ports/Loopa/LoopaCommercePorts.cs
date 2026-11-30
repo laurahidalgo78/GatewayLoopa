@@ -22,3 +22,22 @@ public interface ILoopaCatalogGateway
     /// <summary>Productos activos del comercio, como máximo <paramref name="max"/>.</summary>
     Task<Catalog> ListActiveProductsAsync(LoopaContext context, int max, CancellationToken ct);
 }
+
+/// <summary>Administración del catálogo. Toda operación se limita a los productos del comercio del contexto.</summary>
+public interface ILoopaProductGateway
+{
+    Task<ProductPage> ListAsync(LoopaContext context, int page, int pageSize, bool? active, CancellationToken ct);
+
+    /// <returns>null si no existe o pertenece a otro comercio (anti-BOLA: no se distingue).</returns>
+    Task<Product?> GetAsync(LoopaContext context, string productId, CancellationToken ct);
+
+    Task<Product> CreateAsync(LoopaContext context, ProductDraft draft, CancellationToken ct);
+
+    Task UpdateAsync(LoopaContext context, string productId, ProductDraft draft, CancellationToken ct);
+}
+
+public interface ILoopaPublicProfileGateway
+{
+    /// <returns>null si el perfil no existe, no está publicado o el slug es ambiguo.</returns>
+    Task<PublicProfile?> FindPublishedAsync(string slug, CancellationToken ct);
+}

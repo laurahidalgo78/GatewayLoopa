@@ -43,7 +43,7 @@ public sealed record OfflineBundleContent(ParametrizacionResponse Parametrizacio
         ParametrizacionResponse.From(p.Settings),
         new QrOfflineContent(p.QrTemplate, p.Settings.Offline.QrMethods, p.Settings.Offline.MaxAmountMinor, ParametrizacionResponse.Currency),
         new CatalogoContent(p.Catalog.Complete, p.Catalog.Products
-            .Select(x => new ProductoContent(x.Id, x.Name, x.Sku, x.Type, x.PriceMinor, x.Stock, x.TracksStock, x.TaxPercentage)).ToList()));
+            .Select(x => new ProductoContent(x.Id, x.Name, x.Sku, ProductTypes.ToApi(x.Type), x.PriceMinor, x.Stock, x.TracksStock, x.TaxPercentage)).ToList()));
 }
 
 /// <param name="PlantillaEmvco">Parte fija del QR EMVCo del comercio; la app agrega monto (54), referencia (62) y CRC (63).</param>
