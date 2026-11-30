@@ -2,6 +2,7 @@ using System.Globalization;
 using ApiGatewayPay.Core.Common;
 using ApiGatewayPay.Core.Domain.Beneficiaries;
 using ApiGatewayPay.Core.Domain.Payments;
+using ApiGatewayPay.Core.Ports.Loopa;
 using ApiGatewayPay.Core.Ports.Persistence;
 using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
@@ -151,5 +152,46 @@ public sealed class EfReconciliationStore(AppDbContext db) : IReconciliationStor
         var r = await db.ReconciliationRuns.AsNoTracking().Include(x => x.Discrepancies).FirstOrDefaultAsync(x => x.Id == id, ct);
         return r is null ? null : new ReconciliationReport(r.Id, r.Date, r.StartedAt, r.FinishedAt, r.InternalCount, r.BankCount,
             r.Discrepancies.Select(d => new ReconciliationDiscrepancy(d.Type, Enum.Parse<DiscrepancySeverity>(d.Severity), d.EndToEndId, d.PaymentId, d.Detail)).ToList());
+    }
+}
+
+public sealed class EfLoopaSessionStore(AppDbContext db, TimeProvider time) : ILoopaSessionStore
+{
+    public async Task CreateAsync(LoopaSession session, string backendCredential, CancellationToken ct)
+    {
+        db.LoopaSessions.Add(new LoopaSessionEntity
+        {
+            Id = session.Id, UserId = session.UserId, CommerceId = session.CommerceId, SecurityGroupId = session.SecurityGroupId,
+            Role = session.Role, Scopes = string.Join(' ', session.Scopes), BackendCredential = backendCredential, CredentialVersion = 1,
+            CreatedAt = time.GetUtcNow().UtcDateTime, ExpiresAt = session.ExpiresAt,
+        });
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<LoopaSession?> GetActiveAsync(Guid sessionId, CancellationToken ct)
+    {
+        var e = await Active(sessionId).AsNoTracking().FirstOrDefaultAsync(ct);
+        return e is null ? null : new LoopaSession(e.Id, e.UserId, e.CommerceId, e.SecurityGroupId, e.Role,
+            e.Scopes.Split(' ', StringSplitOptions.RemoveEmptyEntries), e.ExpiresAt);
+    }
+
+    public Task RevokeAsync(Guid sessionId, CancellationToken ct)
+    {
+        var now = time.GetUtcNow().UtcDateTime;
+        return db.LoopaSessions.Where(x => x.Id == sessionId && x.RevokedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, now).SetProperty(x => x.BackendCredential, ""), ct);
+    }
+
+    public Task<LoopaBackendCredential?> GetCredentialAsync(Guid sessionId, CancellationToken ct) =>
+        Active(sessionId).Select(x => new LoopaBackendCredential(x.BackendCredential, x.CredentialVersion)).FirstOrDefaultAsync(ct);
+
+    public async Task<bool> TryUpdateCredentialAsync(Guid sessionId, long expectedVersion, string newCredential, CancellationToken ct) =>
+        await Active(sessionId).Where(x => x.CredentialVersion == expectedVersion)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.BackendCredential, newCredential).SetProperty(x => x.CredentialVersion, expectedVersion + 1), ct) == 1;
+
+    private IQueryable<LoopaSessionEntity> Active(Guid sessionId)
+    {
+        var now = time.GetUtcNow().UtcDateTime;
+        return db.LoopaSessions.Where(x => x.Id == sessionId && x.RevokedAt == null && x.ExpiresAt > now);
     }
 }

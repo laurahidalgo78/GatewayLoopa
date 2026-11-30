@@ -38,6 +38,35 @@ public class SsrfGuardTests
     public void Allows_public_addresses(string ip) => Assert.False(SsrfGuard.IsBlocked(IPAddress.Parse(ip)));
 
     [Theory]
+    [InlineData("10.20.0.15", false)]      // la excepción configurada
+    [InlineData("::ffff:10.20.0.15", false)]
+    [InlineData("10.20.0.16", true)]       // la IP vecina sigue bloqueada
+    [InlineData("192.168.1.10", true)]
+    [InlineData("169.254.169.254", true)]
+    [InlineData("127.0.0.1", true)]
+    [InlineData("8.8.8.8", false)]
+    public void Allowed_private_networks_open_only_the_configured_addresses(string ip, bool blocked)
+    {
+        var allowed = SsrfGuard.ParseAllowedPrivateNetworks("suitecrm", ["10.20.0.15/32"]);
+        Assert.Equal(blocked, SsrfGuard.IsBlocked(IPAddress.Parse(ip), allowed));
+    }
+
+    [Fact]
+    public void Cloud_metadata_cannot_be_opened_even_inside_an_allowed_private_range() =>
+        Assert.True(SsrfGuard.IsBlocked(IPAddress.Parse("fd00:ec2::254"), SsrfGuard.ParseAllowedPrivateNetworks("x", ["fd00::/8"])));
+
+    [Theory]
+    [InlineData("169.254.0.0/16")]
+    [InlineData("127.0.0.0/8")]
+    [InlineData("100.64.0.0/10")]
+    [InlineData("0.0.0.0/0")]
+    [InlineData("8.8.8.0/24")]
+    [InlineData("10.0.0.0/7")]
+    [InlineData("no-es-un-cidr")]
+    public void Only_well_formed_private_ranges_can_be_allowed(string cidr) =>
+        Assert.Throws<InvalidOperationException>(() => SsrfGuard.ParseAllowedPrivateNetworks("suitecrm", [cidr]));
+
+    [Theory]
     [InlineData("api.bank.com", true)]
     [InlineData("API.BANK.COM", true)]
     [InlineData("x.partner.com", true)]

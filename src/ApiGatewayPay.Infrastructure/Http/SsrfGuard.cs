@@ -35,20 +35,57 @@ public static class SsrfGuard
         IPNetwork.Parse("ff00::/8"),
     ];
 
+    /// <summary>Únicos rangos que una integración puede abrir de forma explícita (OutboundHttpOptions.AllowedPrivateNetworks).</summary>
+    private static readonly IPNetwork[] OpenablePrivateNetworks =
+    [
+        IPNetwork.Parse("10.0.0.0/8"),
+        IPNetwork.Parse("172.16.0.0/12"),
+        IPNetwork.Parse("192.168.0.0/16"),
+        IPNetwork.Parse("fc00::/7"),
+    ];
+
+    /// <summary>Nunca se abren, aunque caigan dentro de un rango privado permitido.</summary>
+    private static readonly IPNetwork[] NeverOpenable = [IPNetwork.Parse("fd00:ec2::254/128")]; // metadatos AWS IPv6
+
     public static bool IsBlocked(IPAddress address)
     {
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
-        return BlockedNetworks.Any(n => n.BaseAddress.AddressFamily == address.AddressFamily && n.Contains(address));
+        return Contains(BlockedNetworks, address);
     }
 
-    public static Func<SocketsHttpConnectionContext, CancellationToken, ValueTask<Stream>> CreateConnectCallback(bool allowPrivateNetworks) =>
+    /// <summary>Como <see cref="IsBlocked(IPAddress)"/>, pero respetando las excepciones privadas de la integración.</summary>
+    public static bool IsBlocked(IPAddress address, IReadOnlyCollection<IPNetwork> allowedPrivateNetworks)
+    {
+        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+        if (!IsBlocked(address)) return false;
+        var opened = Contains(allowedPrivateNetworks, address) && Contains(OpenablePrivateNetworks, address) && !Contains(NeverOpenable, address);
+        return !opened;
+    }
+
+    /// <summary>Valida las excepciones configuradas: solo CIDR bien formados y contenidos en un rango privado.</summary>
+    public static IPNetwork[] ParseAllowedPrivateNetworks(string integration, IEnumerable<string> cidrs) =>
+        cidrs.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c =>
+        {
+            if (!IPNetwork.TryParse(c.Trim(), out var network))
+                throw new InvalidOperationException($"{integration}: AllowedPrivateNetworks contiene un CIDR inválido ({c}).");
+            var insidePrivateRange = OpenablePrivateNetworks.Any(p => p.BaseAddress.AddressFamily == network.BaseAddress.AddressFamily &&
+                                                                      p.Contains(network.BaseAddress) && network.PrefixLength >= p.PrefixLength);
+            return insidePrivateRange ? network
+                : throw new InvalidOperationException($"{integration}: AllowedPrivateNetworks solo admite rangos privados RFC 1918/ULA ({c}).");
+        }).ToArray();
+
+    private static bool Contains(IEnumerable<IPNetwork> networks, IPAddress address) =>
+        networks.Any(n => n.BaseAddress.AddressFamily == address.AddressFamily && n.Contains(address));
+
+    public static Func<SocketsHttpConnectionContext, CancellationToken, ValueTask<Stream>> CreateConnectCallback(
+        bool allowPrivateNetworks, IReadOnlyCollection<IPNetwork>? allowedPrivateNetworks = null) =>
         async (context, ct) =>
         {
             var host = context.DnsEndPoint.Host;
             var addresses = IPAddress.TryParse(host, out var literal) ? [literal] : await Dns.GetHostAddressesAsync(host, ct);
             if (addresses.Length == 0) throw new OutboundRequestBlockedException("sin resolución DNS");
             // Si CUALQUIER IP resuelta es interna se rechaza todo (respuestas DNS mixtas son una técnica de rebinding).
-            if (!allowPrivateNetworks && addresses.Any(IsBlocked))
+            if (!allowPrivateNetworks && addresses.Any(a => IsBlocked(a, allowedPrivateNetworks ?? [])))
                 throw new OutboundRequestBlockedException("destino en red interna o reservada");
 
             var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };

@@ -10,15 +10,16 @@ using Microsoft.IdentityModel.Tokens;
 namespace ApiGatewayPay.Api.Security;
 
 /// <summary>
-/// Clave de firma del emisor local (ES256). Se carga del gestor de secretos; si no existe (solo desarrollo)
-/// se genera una efímera: los tokens dejan de valer al reiniciar, lo cual es aceptable fuera de producción.
+/// Clave de firma del emisor propio (ES256), del modo Local o Loopa. Se carga del gestor de secretos; si no existe (solo
+/// desarrollo) se genera una efímera: los tokens dejan de valer al reiniciar, lo cual es aceptable fuera de producción.
 /// </summary>
 public sealed class LocalSigningKey
 {
     public LocalSigningKey(IOptions<AuthOptions> options, ISecretProvider secrets)
     {
         var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        if (options.Value.Local.SigningKeySecretName is { Length: > 0 } name)
+        var secretName = options.Value.Mode == "Loopa" ? options.Value.Loopa.SigningKeySecretName : options.Value.Local.SigningKeySecretName;
+        if (secretName is { Length: > 0 } name)
             ecdsa.ImportFromPem(secrets.GetAsync(name, CancellationToken.None).AsTask().GetAwaiter().GetResult());
         Key = new ECDsaSecurityKey(ecdsa) { KeyId = Convert.ToHexStringLower(SHA256.HashData(ecdsa.ExportSubjectPublicKeyInfo()))[..16] };
     }

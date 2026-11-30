@@ -3,9 +3,11 @@ using ApiGatewayPay.Core.Fraud;
 using ApiGatewayPay.Core.Ports.Backend;
 using ApiGatewayPay.Core.Ports.Bank;
 using ApiGatewayPay.Core.Ports.External;
+using ApiGatewayPay.Core.Ports.Loopa;
 using ApiGatewayPay.Core.Ports.Messaging;
 using ApiGatewayPay.Core.Ports.Persistence;
 using ApiGatewayPay.Core.Ports.Security;
+using ApiGatewayPay.Core.UseCases.Loopa;
 using ApiGatewayPay.Core.UseCases.Payments;
 using ApiGatewayPay.Core.UseCases.Webhooks;
 using ApiGatewayPay.Infrastructure.Backend;
@@ -23,6 +25,8 @@ using ApiGatewayPay.Infrastructure.Platform;
 using ApiGatewayPay.Infrastructure.Reconciliation;
 using ApiGatewayPay.Infrastructure.Secrets;
 using ApiGatewayPay.Infrastructure.Security;
+using ApiGatewayPay.Infrastructure.SuiteCrm;
+using ApiGatewayPay.Infrastructure.SuiteCrm.Auth;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -34,7 +38,7 @@ public static class InfrastructureServiceCollectionExtensions
 {
     /// <summary>
     /// Composición de adaptadores. Qué implementación se usa para cada puerto lo decide SOLO la configuración
-    /// (Bank:Adapter, Backend:Adapter, Secrets:Provider, Persistence:Provider, ExternalServices:*).
+    /// (Bank:Adapter, Backend:Adapter, Loopa:Adapter, Secrets:Provider, Persistence:Provider, ExternalServices:*).
     /// </summary>
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration config)
     {
@@ -50,6 +54,8 @@ public static class InfrastructureServiceCollectionExtensions
         services.Configure<LedgerOptions>(config.GetSection(LedgerOptions.Section));
         services.Configure<QueueOptions>(config.GetSection(QueueOptions.Section));
         services.Configure<ReconciliationOptions>(config.GetSection(ReconciliationOptions.Section));
+        services.Configure<LoopaOptions>(config.GetSection(LoopaOptions.Section));
+        services.Configure<LoopaAccessOptions>(config.GetSection(LoopaAccessOptions.Section));
         services.AddMemoryCache();
 
         AddSecrets(services, config);
@@ -59,6 +65,7 @@ public static class InfrastructureServiceCollectionExtensions
         AddPersistence(services, config);
         AddBackend(services, config);
         AddBank(services, config);
+        AddLoopa(services, config);
 
         services.AddExternalServices(config, typeof(InfrastructureServiceCollectionExtensions).Assembly);
         services.AddSingleton<IAlertNotifier, AlertNotifier>();
@@ -168,6 +175,32 @@ public static class InfrastructureServiceCollectionExtensions
                 break;
             default:
                 throw new InvalidOperationException($"Bank:Adapter desconocido: {options.Adapter}");
+        }
+    }
+
+    private static void AddLoopa(IServiceCollection services, IConfiguration config)
+    {
+        var options = config.GetSection(LoopaOptions.Section).Get<LoopaOptions>() ?? new();
+        switch (options.Adapter)
+        {
+            case "None":
+                break;
+            case "SuiteCrm":
+                var suiteCrm = options.SuiteCrm;
+                if (suiteCrm.Validate(requireUserClient: config["Auth:Mode"] == "Loopa") is { Count: > 0 } errors)
+                    throw new InvalidOperationException("Configuración de Loopa:SuiteCrm inválida:\n - " + string.Join("\n - ", errors));
+                services.AddSingleton(new SuiteCrmCatalog(suiteCrm)); // nombres inválidos fallan aquí, al arrancar
+                services.AddHardenedHttpClient(SuiteCrmClient.HttpClientName, suiteCrm.Http.WithHostsOf(suiteCrm.BaseUrl));
+                services.AddHardenedHttpClient(SuiteCrmTokenClient.HttpClientName, suiteCrm.Http.WithHostsOf(suiteCrm.BaseUrl));
+                services.AddSingleton<SuiteCrmTokenClient>();
+                services.AddSingleton<ServiceAccountTokenSource>();
+                services.AddSingleton<SuiteCrmClientFactory>();
+                services.AddSingleton<ILoopaIdentityGateway, SuiteCrmIdentityGateway>();
+                services.AddScoped<ILoopaSessionStore, EfLoopaSessionStore>();
+                services.AddHealthChecks().AddCheck<SuiteCrmHealthCheck>("suitecrm", tags: ["ready"]);
+                break;
+            default:
+                throw new InvalidOperationException($"Loopa:Adapter desconocido: {options.Adapter}");
         }
     }
 }

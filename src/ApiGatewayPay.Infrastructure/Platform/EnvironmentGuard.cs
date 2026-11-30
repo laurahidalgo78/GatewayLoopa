@@ -2,6 +2,7 @@ using ApiGatewayPay.Infrastructure.Bank;
 using ApiGatewayPay.Infrastructure.Backend;
 using ApiGatewayPay.Infrastructure.External;
 using ApiGatewayPay.Infrastructure.Http;
+using ApiGatewayPay.Infrastructure.SuiteCrm;
 using Microsoft.Extensions.Configuration;
 
 namespace ApiGatewayPay.Infrastructure.Platform;
@@ -21,6 +22,7 @@ public static class EnvironmentGuard
         var platform = c.GetSection(PlatformOptions.Section).Get<PlatformOptions>() ?? new();
         var bank = c.GetSection(BankOptions.Section).Get<BankOptions>() ?? new();
         var backend = c.GetSection(BackendOptions.Section).Get<BackendOptions>() ?? new();
+        var loopa = c.GetSection(LoopaOptions.Section).Get<LoopaOptions>() ?? new();
         var sandboxMarkers = c.GetSection("Platform:SandboxHostMarkers").Get<string[]>() ?? DefaultSandboxMarkers;
         var productionBankHosts = c.GetSection("Platform:ProductionBankHosts").Get<string[]>() ?? [];
 
@@ -28,7 +30,16 @@ public static class EnvironmentGuard
         {
             Require(errors, bank.Adapter == "Real", "Bank:Adapter debe ser Real en producción.");
             Require(errors, backend.Adapter == "Http", "Backend:Adapter debe ser Http en producción.");
-            Require(errors, c["Auth:Mode"] == "Oidc", "Auth:Mode debe ser Oidc en producción (el emisor local es solo para desarrollo).");
+            Require(errors, c["Auth:Mode"] is "Oidc" or "Loopa", "Auth:Mode debe ser Oidc o Loopa en producción (el emisor local es solo para desarrollo).");
+            if (c["Auth:Mode"] == "Loopa")
+            {
+                Require(errors, loopa.Adapter == "SuiteCrm", "Auth:Mode=Loopa requiere Loopa:Adapter=SuiteCrm.");
+                // Una clave efímera invalida las sesiones en cada reinicio y no funciona con varias instancias.
+                Require(errors, !string.IsNullOrWhiteSpace(c["Auth:Loopa:SigningKeySecretName"]),
+                    "Auth:Loopa:SigningKeySecretName es obligatorio en producción (clave de firma persistente).");
+                Require(errors, Uri.TryCreate(c["Auth:Loopa:Issuer"], UriKind.Absolute, out var issuer) && issuer.Scheme == Uri.UriSchemeHttps,
+                    "Auth:Loopa:Issuer debe ser una URL https en producción.");
+            }
             Require(errors, c["Secrets:Provider"] is "Vault" or "File" or "Environment", "Secrets:Provider no puede ser Config en producción.");
             Require(errors, !c.GetSection("DevSecrets").GetChildren().Any(), "La sección DevSecrets debe estar vacía en producción.");
             Require(errors, c["Persistence:Provider"] != "Sqlite", "Persistence:Provider no puede ser Sqlite en producción.");
@@ -41,6 +52,14 @@ public static class EnvironmentGuard
             CheckHttp(errors, "Bank:Real:Http", bank.Real.Http);
             CheckHttp(errors, "Backend:Http:Http", backend.Http.Http);
             Require(errors, bank.Real.Http.CheckCertificateRevocation, "Bank:Real:Http:CheckCertificateRevocation debe ser true en producción.");
+
+            // SuiteCRM puede vivir en la red interna (AllowedPrivateNetworks acotado), pero siempre con TLS:
+            // por esta conexión viajan contraseñas de usuarios y tokens.
+            if (loopa.Adapter == "SuiteCrm")
+            {
+                CheckUrl(errors, "Loopa:SuiteCrm:BaseUrl", loopa.SuiteCrm.BaseUrl, sandboxMarkers);
+                CheckHttp(errors, "Loopa:SuiteCrm:Http", loopa.SuiteCrm.Http);
+            }
 
             foreach (var s in c.GetSection(ExternalServiceDiscovery.Section).GetChildren())
             {

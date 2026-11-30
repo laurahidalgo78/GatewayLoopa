@@ -6,6 +6,7 @@ using ApiGatewayPay.Api.Endpoints;
 using ApiGatewayPay.Api.Middleware;
 using ApiGatewayPay.Api.Security;
 using ApiGatewayPay.Core;
+using ApiGatewayPay.Core.UseCases.Loopa;
 using ApiGatewayPay.Infrastructure;
 using ApiGatewayPay.Infrastructure.Http;
 using ApiGatewayPay.Infrastructure.Persistence;
@@ -77,6 +78,7 @@ builder.Services.AddInfrastructure(config);
 // ---------- Autenticación: JWT (OIDC o emisor local) + API keys ----------
 builder.Services.Configure<AuthOptions>(config.GetSection(AuthOptions.Section));
 var auth = config.GetSection(AuthOptions.Section).Get<AuthOptions>() ?? new();
+if (auth.Mode == "Loopa") LoopaAuthConfiguration.EnsureValid(config);
 const string SmartScheme = "Smart";
 builder.Services
     .AddAuthentication(SmartScheme)
@@ -106,16 +108,26 @@ builder.Services
             o.RequireHttpsMetadata = auth.Oidc.RequireHttpsMetadata;
             o.TokenValidationParameters.ValidAudience = auth.Oidc.Audience;
         }
+        else if (auth.Mode == "Loopa")
+        {
+            o.TokenValidationParameters.ValidIssuer = auth.Loopa.Issuer;
+            o.TokenValidationParameters.ValidAudience = auth.Loopa.Audience;
+        }
         else
         {
             o.TokenValidationParameters.ValidIssuer = auth.Local.Issuer;
             o.TokenValidationParameters.ValidAudience = auth.Local.Audience;
         }
     });
-if (auth.Mode == "Local")
+if (auth.Mode is "Local" or "Loopa")
 {
     builder.Services.AddSingleton<LocalSigningKey>();
-    builder.Services.AddScoped<LocalTokenService>();
+    if (auth.Mode == "Local") builder.Services.AddScoped<LocalTokenService>();
+    else
+    {
+        builder.Services.AddScoped<LoopaLoginService>();
+        builder.Services.AddScoped<LoopaTokenService>();
+    }
     builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
         .Configure<LocalSigningKey>((o, key) => o.TokenValidationParameters.IssuerSigningKey = key.Key);
 }
@@ -268,6 +280,7 @@ app.MapBusinessEndpoints();
 app.MapWebhookEndpoints();
 app.MapAdminEndpoints();
 if (auth.Mode == "Local") app.MapLocalAuthEndpoints();
+if (auth.Mode == "Loopa") app.MapLoopaAuthEndpoints();
 if (openApiEnabled) app.MapOpenApi("/openapi/{documentName}.json").AllowAnonymous();
 
 app.Lifetime.ApplicationStarted.Register(() => app.Logger.LogInformation(

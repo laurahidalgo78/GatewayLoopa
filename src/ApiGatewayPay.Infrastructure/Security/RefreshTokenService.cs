@@ -32,7 +32,8 @@ public sealed class RefreshTokenService(AppDbContext db, IAlertNotifier alerts, 
         return token;
     }
 
-    public async Task<(SessionGrant Grant, string NewToken)?> RotateAsync(string token, TimeSpan lifetime, CancellationToken ct)
+    /// <returns>FamilyId identifica la sesión: se mantiene en todas las rotaciones.</returns>
+    public async Task<(SessionGrant Grant, string NewToken, Guid FamilyId)?> RotateAsync(string token, TimeSpan lifetime, CancellationToken ct)
     {
         var now = time.GetUtcNow().UtcDateTime;
         var hash = Hash(token);
@@ -58,14 +59,17 @@ public sealed class RefreshTokenService(AppDbContext db, IAlertNotifier alerts, 
 
         var grant = new SessionGrant(entity.Subject, entity.TenantId, entity.Scopes, entity.Amr, entity.Acr, entity.AuthTime);
         var newToken = await IssueAsync(grant, lifetime, TimeSpan.Zero, ct, entity.FamilyId, entity.FamilyExpiresAt);
-        return (grant, newToken);
+        return (grant, newToken, entity.FamilyId);
     }
 
-    public async Task RevokeAsync(string token, CancellationToken ct)
+    /// <returns>La familia revocada, o null si el token no existe.</returns>
+    public async Task<Guid?> RevokeAsync(string token, CancellationToken ct)
     {
         var hash = Hash(token);
         var entity = await db.RefreshTokens.AsNoTracking().FirstOrDefaultAsync(t => t.TokenHash == hash, ct);
-        if (entity is not null) await RevokeFamilyAsync(entity.FamilyId, ct);
+        if (entity is null) return null;
+        await RevokeFamilyAsync(entity.FamilyId, ct);
+        return entity.FamilyId;
     }
 
     private Task<int> RevokeFamilyAsync(Guid familyId, CancellationToken ct)

@@ -131,3 +131,21 @@ public sealed class ReconciliationDiscrepancyEntity
     public Guid? PaymentId { get; set; }
     public string Detail { get; set; } = default!;
 }
+
+/// <summary>Sesión de un usuario de Loopa. Id = familia de refresh tokens del gateway (sid en el JWT).</summary>
+public sealed class LoopaSessionEntity
+{
+    public Guid Id { get; set; }
+    public string UserId { get; set; } = default!;
+    public string CommerceId { get; set; } = default!;
+    public string SecurityGroupId { get; set; } = default!;
+    public string Role { get; set; } = default!;
+    /// <summary>Scopes separados por espacio.</summary>
+    public string Scopes { get; set; } = default!;
+    /// <summary>Tokens del backend cifrados (AES-GCM) por el adaptador. Vacío una vez revocada la sesión.</summary>
+    public string BackendCredential { get; set; } = default!;
+    public long CredentialVersion { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime ExpiresAt { get; set; }
+    public DateTime? RevokedAt { get; set; }
+}

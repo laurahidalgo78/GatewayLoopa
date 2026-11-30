@@ -9,7 +9,7 @@ Base de una API de pagos y conexión bancaria **segura por diseño** y **lista p
 ```powershell
 dotnet run --project src/ApiGatewayPay.Api          # http://localhost:8080 (Development: mocks + emisor OAuth2 local)
 ./tools/demo-e2e.ps1                                 # en otra consola: recorre todos los flujos
-dotnet test                                          # 126 tests unitarios + 52 de integración
+dotnet test                                          # 241 tests unitarios + 59 de integración
 ```
 
 En Visual Studio: abre `ApiGatewayPay.sln`, ejecuta el perfil **ApiGatewayPay.Api** y usa `requests.http`.
@@ -44,6 +44,7 @@ En Visual Studio: abre `ApiGatewayPay.sln`, ejecuta el perfil **ApiGatewayPay.Ap
 | `POST /v1/admin/reconciliation/runs`, `GET …/{id}` | `platform:reconciliation` | — |
 | `GET /v1/admin/ledger/verify` | `admin:audit` | — |
 | `POST /v1/auth/token`, `/revoke` (solo `Auth:Mode=Local`) | público + rate limit | — |
+| `POST /api/v1/auth/login`, `/refresh`, `/logout` (solo `Auth:Mode=Loopa`, usuarios de SuiteCRM) | público + rate limit | — |
 | `GET /health` · `GET /ready` | público | — |
 
 Contrato completo: `contracts/openapi.v1.json`, y `/openapi/v1.json` en desarrollo.
@@ -56,6 +57,7 @@ Contrato completo: `contracts/openapi.v1.json`, y `/openapi/v1.json` en desarrol
 | [02 · Modelo de amenazas STRIDE](docs/02-modelo-amenazas-stride.md) | Con foco en el flujo bancario |
 | [03 · Seguridad y OWASP API Top 10](docs/03-seguridad.md) | Cobertura, decisiones y tabla de secretos |
 | [Cómo conectar mi backend](docs/guia-conectar-backend.md) | |
+| [Cómo conectar SuiteCRM (Loopa)](docs/guia-conectar-suitecrm.md) | OAuth2, red interna, prueba de humo |
 | [Cómo conectar el banco](docs/guia-conectar-banco.md) | mTLS, firma, ISO 20022, pruebas |
 | [Cómo añadir un servicio externo](docs/guia-anadir-servicio-externo.md) | Un archivo + una entrada de configuración |
 | [Cumplimiento](docs/cumplimiento.md) | PCI-DSS, ISO 27001, SFC, Ley 1581, GDPR |

@@ -8,6 +8,11 @@ public sealed class OutboundHttpOptions
     public bool RequireHttps { get; set; } = true;
     /// <summary>Solo para desarrollo local (mocks en localhost). Prohibido en producción.</summary>
     public bool AllowPrivateNetworks { get; set; }
+    /// <summary>
+    /// Excepciones puntuales al anti-SSRF para integraciones que viven en la red interna (CIDR, p. ej. "10.20.0.15/32").
+    /// Solo pueden abrir rangos privados (RFC 1918 / ULA): loopback, link-local y metadatos cloud siguen bloqueados siempre.
+    /// </summary>
+    public List<string> AllowedPrivateNetworks { get; set; } = [];
     public int TimeoutSeconds { get; set; } = 30;
     public int AttemptTimeoutSeconds { get; set; } = 10;
     public int MaxRetries { get; set; } = 2;

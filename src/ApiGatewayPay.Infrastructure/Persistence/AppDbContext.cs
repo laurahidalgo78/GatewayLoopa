@@ -18,6 +18,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<ApiKeyEntity> ApiKeys => Set<ApiKeyEntity>();
     public DbSet<RefreshTokenEntity> RefreshTokens => Set<RefreshTokenEntity>();
     public DbSet<ReconciliationRunEntity> ReconciliationRuns => Set<ReconciliationRunEntity>();
+    public DbSet<LoopaSessionEntity> LoopaSessions => Set<LoopaSessionEntity>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder b)
     {
@@ -150,6 +151,21 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.ToTable("reconciliation_discrepancies");
             e.HasKey(x => x.Id);
             e.Property(x => x.EndToEndId).HasMaxLength(35);
+        });
+
+        m.Entity<LoopaSessionEntity>(e =>
+        {
+            e.ToTable("loopa_sessions");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.UserId).HasMaxLength(64);
+            e.Property(x => x.CommerceId).HasMaxLength(64);
+            e.Property(x => x.SecurityGroupId).HasMaxLength(128);
+            e.Property(x => x.Role).HasMaxLength(32);
+            e.Property(x => x.Scopes).HasMaxLength(1024);
+            // Tokens JWT del backend cifrados: supera los 512 de la convención (> 4000 = nvarchar(max) en SQL Server).
+            e.Property(x => x.BackendCredential).HasMaxLength(16384);
+            e.Property(x => x.CredentialVersion).IsConcurrencyToken();
+            e.HasIndex(x => x.UserId);
         });
     }
 

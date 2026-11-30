@@ -51,15 +51,16 @@ ApiGatewayPay/
 │   ├── ApiGatewayPay.Core/         Dominio, puertos y casos de uso (sin infraestructura)
 │   │   ├── Common/                 AppException, Money, AuditActor, Masking, FeatureFlags
 │   │   ├── Domain/                 Payments (Payment, PaymentStateMachine), Beneficiaries, Ledger
-│   │   ├── Ports/                  Bank, Backend, External, Persistence, Security, Messaging
+│   │   ├── Ports/                  Bank, Backend, External, Persistence, Security, Messaging, Loopa (identidad y sesiones)
 │   │   ├── Fraud/                  FraudEngine + FraudOptions
-│   │   └── UseCases/               Payments, Beneficiaries, Accounts, Webhooks, Reconciliation
+│   │   └── UseCases/               Payments, Beneficiaries, Accounts, Webhooks, Reconciliation, Loopa (login)
 │   ├── ApiGatewayPay.Infrastructure/
 │   │   ├── Bank/Mock/              Banco simulado con fallos deterministas + simulador de webhooks
 │   │   ├── Bank/Real/              RealBankAdapter, Codecs (RestJson, Iso20022, Soap), Signing (HMAC, JWS, Vault Transit)
 │   │   ├── Bank/Tls/               CertificateStore (mTLS, CA privada, pinning), CertificateMonitor
 │   │   ├── Bank/Webhooks/          WebhookVerifier (HMAC/RSA/ECDSA + timestamp + nonce)
 │   │   ├── Backend/                MockBackendAdapter, HttpBackendAdapter
+│   │   ├── SuiteCrm/               Backend de Loopa: cliente JSON:API de SuiteCRM V8, catálogo de módulos, tokens OAuth2
 │   │   ├── External/               Registry, AlertNotifier, Services/ (email-console, signed-webhook, sms-gateway)
 │   │   ├── Http/                   Cliente endurecido, SsrfGuard, allowlist, auth saliente (OAuth2/API key)
 │   │   ├── Persistence/            AppDbContext, repositorios, EfLedger + LedgerVerifier, SchemaInitializer

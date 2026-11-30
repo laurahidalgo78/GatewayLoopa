@@ -46,6 +46,30 @@ public class EnvironmentGuardTests
     }
 
     [Fact]
+    public void Production_accepts_suitecrm_over_tls_inside_an_allowed_private_network()
+    {
+        var cfg = ValidProduction();
+        cfg["Loopa:Adapter"] = "SuiteCrm";
+        cfg["Loopa:SuiteCrm:BaseUrl"] = "https://crm.loopa.co";
+        cfg["Loopa:SuiteCrm:Http:AllowedPrivateNetworks:0"] = "10.1.2.3/32";
+        Assert.Empty(EnvironmentGuard.Validate(Config(cfg)));
+    }
+
+    [Theory]
+    [InlineData("Loopa:SuiteCrm:BaseUrl", "http://10.1.2.3:8094")]
+    [InlineData("Loopa:SuiteCrm:BaseUrl", "https://crm.sandbox.loopa.co")]
+    [InlineData("Loopa:SuiteCrm:Http:RequireHttps", "false")]
+    [InlineData("Loopa:SuiteCrm:Http:AllowPrivateNetworks", "true")]
+    public void Production_rejects_insecure_suitecrm_settings(string key, string value)
+    {
+        var cfg = ValidProduction();
+        cfg["Loopa:Adapter"] = "SuiteCrm";
+        cfg["Loopa:SuiteCrm:BaseUrl"] = "https://crm.loopa.co";
+        cfg[key] = value;
+        Assert.NotEmpty(EnvironmentGuard.Validate(Config(cfg)));
+    }
+
+    [Fact]
     public void Sandbox_cannot_point_to_a_production_bank_host()
     {
         var errors = EnvironmentGuard.Validate(Config(new()
