@@ -1,5 +1,3 @@
-using ApiGatewayPay.Core.Common;
-
 namespace ApiGatewayPay.Core.Ports.Security;
 
 /// <summary>
@@ -22,14 +20,4 @@ public interface IFieldProtector
 
     /// <summary>Huella determinística (HMAC) para búsquedas/deduplicación sin descifrar.</summary>
     ValueTask<string> FingerprintAsync(string value, string purpose, CancellationToken ct);
-}
-
-public sealed record KillSwitchState(bool Active, string? Reason, string? ChangedBy, DateTime? ChangedAt, bool FromConfiguration);
-
-/// <summary>Palanca de emergencia: desactiva de inmediato todo tráfico saliente hacia el banco.</summary>
-public interface IKillSwitch
-{
-    Task<KillSwitchState> GetAsync(CancellationToken ct);
-
-    Task SetAsync(bool active, string reason, AuditActor actor, CancellationToken ct);
 }

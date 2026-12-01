@@ -69,7 +69,7 @@ public interface ILoopaQrPaymentProvider
     Task<ChargeInfo> GetChargeAsync(string commerceId, string chargeId, CancellationToken ct);
 
     /// <summary>Verifica (firma, timestamp, nonce) y lee una notificación. Lanza WebhookVerificationException si no es auténtica.</summary>
-    Task<PaymentNotification> VerifyAndParseWebhookAsync(Bank.BankWebhookEnvelope envelope, CancellationToken ct);
+    Task<PaymentNotification> VerifyAndParseWebhookAsync(Webhooks.WebhookEnvelope envelope, CancellationToken ct);
 }
 
 /// <summary>Tesorería del comercio (LP_Pagos): ingresos, egresos y transferencias de pasarela.</summary>

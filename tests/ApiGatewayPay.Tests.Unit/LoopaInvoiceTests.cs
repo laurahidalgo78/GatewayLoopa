@@ -1,6 +1,5 @@
 using ApiGatewayPay.Core.Common;
 using ApiGatewayPay.Core.Domain.Loopa;
-using ApiGatewayPay.Core.Ports.Backend;
 using ApiGatewayPay.Core.Ports.Loopa;
 using ApiGatewayPay.Core.UseCases.Loopa;
 using ApiGatewayPay.Infrastructure.Invoicing;

@@ -10,59 +10,6 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace ApiGatewayPay.Tests.Integration;
 
-/// <summary>API completa con Auth:Mode=Loopa contra un SuiteCRM simulado a nivel HTTP (se prueba el adaptador real).</summary>
-public class LoopaApiFactory : ApiFactory
-{
-    public const string AccountId = "6f1c0a52-0000-4000-8000-000000000001";
-    public const string SecurityGroupId = "9a2b0c11-0000-4000-8000-0000000000aa";
-
-    public FakeSuiteCrm SuiteCrm { get; } = new();
-
-    /// <summary>
-    /// Program.cs lee el modo de autenticación y el adaptador al componer servicios, antes de que se apliquen los
-    /// overrides de ConfigureAppConfiguration; por eso estos valores van como settings del host.
-    /// </summary>
-    private static readonly Dictionary<string, string> HostSettings = new()
-    {
-        ["Auth:Mode"] = "Loopa",
-        ["Loopa:Adapter"] = "SuiteCrm",
-        ["Loopa:SuiteCrm:BaseUrl"] = "https://crm.loopa.test",
-        ["Loopa:SuiteCrm:ServiceClient:ClientId"] = "gateway-test",
-        ["Loopa:SuiteCrm:UserClient:ClientId"] = "pos-test",
-    };
-
-    protected override Dictionary<string, string?> Overrides => new()
-    {
-        ["DevSecrets:sandbox/suitecrm/service-client-secret"] = "svc-secret",
-        ["DevSecrets:sandbox/suitecrm/user-client-secret"] = "user-secret",
-    };
-
-    protected override void ConfigureWebHost(IWebHostBuilder builder)
-    {
-        foreach (var (key, value) in HostSettings) builder.UseSetting(key, value);
-        base.ConfigureWebHost(builder);
-        // Solo se reemplaza el transporte: allowlist, resiliencia y logging del cliente endurecido siguen activos.
-        builder.ConfigureTestServices(services =>
-        {
-            services.AddHttpClient("suitecrm").ConfigurePrimaryHttpMessageHandler(() => new FakeSuiteCrm.Handler(SuiteCrm));
-            services.AddHttpClient("suitecrm-auth").ConfigurePrimaryHttpMessageHandler(() => new FakeSuiteCrm.Handler(SuiteCrm));
-        });
-    }
-
-    public Task<HttpResponseMessage> LoginAsync(string username, string password = FakeSuiteCrm.Password) =>
-        Anonymous().PostAsJsonAsync("/api/v1/auth/login", new { username, password });
-
-    /// <summary>Cliente con el JWT del gateway de un usuario de comercio.</summary>
-    public async Task<HttpClient> AsAsync(string username)
-    {
-        var login = await LoginAsync(username);
-        login.EnsureSuccessStatusCode();
-        var client = Anonymous();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await login.JsonAsync()).GetProperty("access_token").GetString());
-        return client;
-    }
-}
-
 public class LoopaAuthTests(LoopaApiFactory factory) : IClassFixture<LoopaApiFactory>
 {
     [Fact]
@@ -158,7 +105,7 @@ public class LoopaAuthTests(LoopaApiFactory factory) : IClassFixture<LoopaApiFac
         var client = factory.Anonymous();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.GetProperty("access_token").GetString());
 
-        var response = await client.GetAsync("/v1/payments"); // requiere payments:read, ajeno a Loopa
+        var response = await client.GetAsync("/api/v1/pagos"); // requiere pagos:read, que el cajero no tiene
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode); // autenticado (no 401) pero sin el scope
         Assert.Equal("insufficient_scope", await response.CodeAsync());
     }

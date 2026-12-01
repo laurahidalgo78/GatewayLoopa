@@ -25,9 +25,9 @@ public sealed class LoopaOfflineBundleOptions
 /// <summary>Clave ES256 del paquete offline, distinta de la de los JWT: las apps llevan su clave pública embebida (kid).</summary>
 public sealed class OfflineBundleSigningKey(IOptions<LoopaOfflineBundleOptions> options, ISecretProvider secrets)
 {
-    public ECDsa Key { get; } = LocalSigningKey.LoadP256(options.Value.SigningKeySecretName, secrets);
+    public ECDsa Key { get; } = GatewaySigningKey.LoadP256(options.Value.SigningKeySecretName, secrets);
 
-    public string KeyId => LocalSigningKey.KeyIdOf(Key);
+    public string KeyId => GatewaySigningKey.KeyIdOf(Key);
 }
 
 public sealed record SealedBundle(string Jwe, DateTime ExpiresAt, string KeyId);

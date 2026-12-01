@@ -262,58 +262,19 @@ public class UserSessionTokenSourceTests
 
 public class LoopaConfigurationTests
 {
-    private static Dictionary<string, string?> ValidProduction() => new()
-    {
-        ["Platform:Environment"] = "Production",
-        ["Bank:Adapter"] = "Real",
-        ["Bank:Real:BaseUrl"] = "https://api.banco.com",
-        ["Backend:Adapter"] = "Http",
-        ["Backend:Http:BaseUrl"] = "https://backend.empresa.com",
-        ["Secrets:Provider"] = "Vault",
-        ["Persistence:Provider"] = "SqlServer",
-        ["Security:RequireHttps"] = "true",
-        ["Auth:Mode"] = "Loopa",
-        ["Auth:Loopa:Issuer"] = "https://api.loopa.co",
-        ["Auth:Loopa:SigningKeySecretName"] = "auth/loopa-signing-key",
-        ["Loopa:Adapter"] = "SuiteCrm",
-        ["Loopa:SuiteCrm:BaseUrl"] = "https://crm.loopa.co",
-        ["Loopa:OfflineBundle:SigningKeySecretName"] = "loopa/offline-bundle-signing-key",
-    };
-
-    [Fact]
-    public void Production_accepts_the_loopa_issuer_backed_by_suitecrm() =>
-        Assert.Empty(EnvironmentGuard.Validate(new ConfigurationBuilder().AddInMemoryCollection(ValidProduction()).Build()));
-
-    [Theory]
-    [InlineData("Auth:Loopa:SigningKeySecretName", "")]  // clave efímera
-    [InlineData("Loopa:OfflineBundle:SigningKeySecretName", "")]  // las apps no podrían verificar el paquete
-    [InlineData("Loopa:Payments:Adapter", "Mock")]  // QR de cobro simulado
-    [InlineData("Loopa:Invoicing:Adapter", "Mock")]  // facturas DIAN simuladas
-    [InlineData("Auth:Loopa:Issuer", "http://api.loopa.co")]
-    [InlineData("Loopa:Adapter", "None")]
-    public void Production_rejects_an_incomplete_loopa_issuer(string key, string value)
-    {
-        var cfg = ValidProduction();
-        cfg[key] = value;
-        Assert.NotEmpty(EnvironmentGuard.Validate(new ConfigurationBuilder().AddInMemoryCollection(cfg).Build()));
-    }
-
     [Fact]
     public void Default_profiles_only_use_known_scopes() =>
         LoopaAuthConfiguration.EnsureValid(new ConfigurationBuilder()
-            .AddJsonFile(Path.Combine(AppContext.BaseDirectory, "appsettings.json"))
-            .AddInMemoryCollection([new("Loopa:Adapter", "SuiteCrm")]).Build());
+            .AddJsonFile(Path.Combine(AppContext.BaseDirectory, "appsettings.json")).Build());
 
     [Theory]
     [InlineData("Loopa:Access:Roles:0:Scopes:0", "payments:write")]
     [InlineData("Loopa:Access:Roles:1:Key", "super_admin")]
     [InlineData("Loopa:Access:Roles:0:Key", "Super Admin")]
-    [InlineData("Loopa:Adapter", "None")]
     public void Invalid_profiles_stop_the_startup(string key, string value)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Loopa:Adapter"] = "SuiteCrm",
             ["Loopa:Access:Roles:0:Key"] = "super_admin",
             ["Loopa:Access:Roles:0:AclRoleName"] = "SuperAdmin Loopa",
             ["Loopa:Access:Roles:0:Scopes:0"] = "ventas:read",

@@ -6,8 +6,6 @@ public sealed class LoopaOptions
 {
     public const string Section = "Loopa";
 
-    /// <summary>None (integración Loopa desactivada) | SuiteCrm</summary>
-    public string Adapter { get; set; } = "None";
     public SuiteCrmOptions SuiteCrm { get; set; } = new();
     public LoopaPublicProfileOptions PublicProfile { get; set; } = new();
     public LoopaPaymentsOptions Payments { get; set; } = new();
@@ -31,7 +29,7 @@ public sealed class LoopaPaymentsOptions
     /// Verificación de POST /api/v1/webhooks/openpay: firma sobre "{timestamp}.{nonce}.{cuerpo}", timestamp con tolerancia,
     /// nonce de un solo uso y, opcionalmente, rangos IP de la pasarela. Se ajusta al esquema real de Openpay con su contrato.
     /// </summary>
-    public Core.UseCases.Webhooks.WebhookSecurityOptions Webhooks { get; set; } = new()
+    public Core.Ports.Webhooks.WebhookSecurityOptions Webhooks { get; set; } = new()
     {
         SignatureHeader = "X-Loopa-Signature",
         TimestampHeader = "X-Loopa-Timestamp",
@@ -79,8 +77,7 @@ public sealed class SuiteCrmOptions
 
     private Uri Combine(string path) => new(new Uri(BaseUrl.TrimEnd('/') + "/"), path.TrimStart('/'));
 
-    /// <param name="requireUserClient">true cuando los usuarios inician sesión contra SuiteCRM (Auth:Mode=Loopa).</param>
-    public IReadOnlyList<string> Validate(bool requireUserClient)
+    public IReadOnlyList<string> Validate()
     {
         var errors = new List<string>();
         if (!Uri.TryCreate(BaseUrl, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) ||
@@ -90,8 +87,9 @@ public sealed class SuiteCrmOptions
         if (!IsRelativePath(ApiPath)) errors.Add("Loopa:SuiteCrm:ApiPath debe ser una ruta relativa (p. ej. /Api/V8).");
         if (string.IsNullOrWhiteSpace(ServiceClient.ClientId)) errors.Add("Loopa:SuiteCrm:ServiceClient:ClientId es obligatorio.");
         if (string.IsNullOrWhiteSpace(ServiceClient.ClientSecretName)) errors.Add("Loopa:SuiteCrm:ServiceClient:ClientSecretName es obligatorio.");
-        if (requireUserClient && (string.IsNullOrWhiteSpace(UserClient.ClientId) || string.IsNullOrWhiteSpace(UserClient.ClientSecretName)))
-            errors.Add("Loopa:SuiteCrm:UserClient (ClientId y ClientSecretName) es obligatorio con Auth:Mode=Loopa.");
+        // Los usuarios inician sesión contra SuiteCRM (password grant) con este cliente.
+        if (string.IsNullOrWhiteSpace(UserClient.ClientId) || string.IsNullOrWhiteSpace(UserClient.ClientSecretName))
+            errors.Add("Loopa:SuiteCrm:UserClient (ClientId y ClientSecretName) es obligatorio.");
         if (MaxPageSize is < 1 or > 1000) errors.Add("Loopa:SuiteCrm:MaxPageSize debe estar entre 1 y 1000.");
         return errors;
     }

@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using ApiGatewayPay.Core.Ports.Backend;
+using ApiGatewayPay.Core.Common;
 using ApiGatewayPay.Core.Ports.Security;
 using ApiGatewayPay.Infrastructure.Http;
 using Microsoft.Extensions.Options;

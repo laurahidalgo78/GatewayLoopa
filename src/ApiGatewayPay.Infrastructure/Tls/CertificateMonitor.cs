@@ -2,12 +2,12 @@ using ApiGatewayPay.Core.Ports.External;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-namespace ApiGatewayPay.Infrastructure.Bank.Tls;
+namespace ApiGatewayPay.Infrastructure.Tls;
 
 /// <summary>
 /// Recarga periódica de certificados mTLS desde el gestor de secretos (rotación sin redespliegue) y alertas
 /// de expiración (cliente y servidor observado). La emisión/renovación en sí la hace la PKI
-/// (Vault PKI, cert-manager, la CA del banco); este proceso garantiza que el cambio se tome y se vigile.
+/// (Vault PKI, cert-manager, la CA de la integración); este proceso garantiza que el cambio se tome y se vigile.
 /// </summary>
 public sealed class CertificateMonitor(CertificateStore store, IAlertNotifier alerts, TimeProvider time, ILogger<CertificateMonitor> logger) : BackgroundService
 {

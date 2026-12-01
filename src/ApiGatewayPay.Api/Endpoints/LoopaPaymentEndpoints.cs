@@ -3,9 +3,8 @@ using ApiGatewayPay.Api.Middleware;
 using ApiGatewayPay.Api.Security;
 using ApiGatewayPay.Core.Common;
 using ApiGatewayPay.Core.Domain.Loopa;
-using ApiGatewayPay.Core.Ports.Bank;
+using ApiGatewayPay.Core.Ports.Webhooks;
 using ApiGatewayPay.Core.UseCases.Loopa;
-using ApiGatewayPay.Core.UseCases.Webhooks;
 using ApiGatewayPay.Infrastructure.SuiteCrm;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -44,7 +43,7 @@ public static class LoopaPaymentEndpoints
         using var buffer = new MemoryStream();
         await http.Request.Body.CopyToAsync(buffer, ct); // limitado por Kestrel MaxRequestBodySize
         var headers = http.Request.Headers.ToDictionary(h => h.Key, h => h.Value.ToString(), StringComparer.OrdinalIgnoreCase);
-        var result = await service.IngestAsync(new BankWebhookEnvelope(headers, buffer.ToArray()), ct);
+        var result = await service.IngestAsync(new WebhookEnvelope(headers, buffer.ToArray()), ct);
         return result == WebhookIngestResult.Accepted
             ? TypedResults.Accepted((string?)null, new { status = "accepted" })
             : TypedResults.Ok(new { status = "duplicate" });

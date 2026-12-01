@@ -12,19 +12,14 @@ public sealed class OpenApiSecurityTransformer : IOpenApiDocumentTransformer
         {
             Title = "ApiGatewayPay",
             Version = "v1",
-            Description = "API segura de pagos y conexión bancaria. Errores en formato RFC 9457 (application/problem+json).",
+            Description = "API Gateway de Loopa sobre SuiteCRM (documento técnico §6). Errores en formato RFC 9457 (application/problem+json).",
         };
         document.Components ??= new OpenApiComponents();
         document.Components.SecuritySchemes = new Dictionary<string, IOpenApiSecurityScheme>
         {
-            ["Bearer"] = new OpenApiSecurityScheme { Type = SecuritySchemeType.Http, Scheme = "bearer", BearerFormat = "JWT", Description = "Access token OAuth2/OIDC (vida corta)." },
-            ["ApiKey"] = new OpenApiSecurityScheme { Type = SecuritySchemeType.ApiKey, In = ParameterLocation.Header, Name = "X-Api-Key", Description = "API key de cliente máquina." },
+            ["Bearer"] = new OpenApiSecurityScheme { Type = SecuritySchemeType.Http, Scheme = "bearer", BearerFormat = "JWT", Description = "Access token de POST /api/v1/auth/login (vida corta)." },
         };
-        document.Security =
-        [
-            new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference("Bearer", document)] = [] },
-            new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference("ApiKey", document)] = [] },
-        ];
+        document.Security = [new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference("Bearer", document)] = [] }];
         return Task.CompletedTask;
     }
 }

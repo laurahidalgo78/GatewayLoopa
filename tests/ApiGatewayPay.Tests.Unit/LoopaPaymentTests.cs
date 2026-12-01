@@ -2,17 +2,15 @@ using System.Globalization;
 using System.Text;
 using ApiGatewayPay.Core.Common;
 using ApiGatewayPay.Core.Domain.Loopa;
-using ApiGatewayPay.Core.Ports.Backend;
-using ApiGatewayPay.Core.Ports.Bank;
 using ApiGatewayPay.Core.Ports.External;
 using ApiGatewayPay.Core.Ports.Loopa;
 using ApiGatewayPay.Core.Ports.Messaging;
 using ApiGatewayPay.Core.Ports.Persistence;
+using ApiGatewayPay.Core.Ports.Webhooks;
 using ApiGatewayPay.Core.UseCases.Loopa;
-using ApiGatewayPay.Core.UseCases.Webhooks;
-using ApiGatewayPay.Infrastructure.Bank.Webhooks;
 using ApiGatewayPay.Infrastructure.Crypto;
 using ApiGatewayPay.Infrastructure.Openpay;
+using ApiGatewayPay.Infrastructure.Webhooks;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ApiGatewayPay.Tests.Unit;
@@ -178,7 +176,7 @@ public class LoopaPaymentConfirmationTests
         public Task<ChargeInfo> GetChargeAsync(string commerceId, string chargeId, CancellationToken ct) => Task.FromResult(Info);
         public Task<QrCharge> CreateChargeAsync(LoopaContext context, QrChargeRequest request, CancellationToken ct) => throw new NotSupportedException();
         public Task CancelChargeAsync(LoopaContext context, string chargeId, CancellationToken ct) => throw new NotSupportedException();
-        public Task<PaymentNotification> VerifyAndParseWebhookAsync(BankWebhookEnvelope envelope, CancellationToken ct) => throw new NotSupportedException();
+        public Task<PaymentNotification> VerifyAndParseWebhookAsync(WebhookEnvelope envelope, CancellationToken ct) => throw new NotSupportedException();
     }
 
     private sealed class SettingsGateway(Func<bool> inventoryControl) : ILoopaCommerceGateway
@@ -203,7 +201,7 @@ public class LoopaPaymentWebhookServiceTests
     {
         Assert.Equal(WebhookIngestResult.Accepted, await Service().IngestAsync(Envelope(), default));
         var item = Assert.Single(_inbox.Items);
-        Assert.Equal(("openpay", "charge.succeeded:tr_1", "tr_1"), (item.Provider, item.EventId, item.EndToEndId));
+        Assert.Equal(("openpay", "charge.succeeded:tr_1", "tr_1"), (item.Provider, item.EventId, item.Reference));
         Assert.Equal(JobTypes.ProcessLoopaPaymentWebhook, Assert.Single(_jobs.Queued));
     }
 
@@ -232,12 +230,12 @@ public class LoopaPaymentWebhookServiceTests
     private LoopaPaymentWebhookService Service(bool available = true) => new(new NotifyingProvider(available), _inbox, _jobs, new NoopUnitOfWork(),
         new StaticMonitor<FeatureFlags>(new FeatureFlags()), TimeProvider.System);
 
-    private static BankWebhookEnvelope Envelope() => new(new Dictionary<string, string>(), "{}"u8.ToArray());
+    private static WebhookEnvelope Envelope() => new(new Dictionary<string, string>(), "{}"u8.ToArray());
 
     private sealed class NotifyingProvider(bool available) : ILoopaQrPaymentProvider
     {
         public bool IsAvailable => available;
-        public Task<PaymentNotification> VerifyAndParseWebhookAsync(BankWebhookEnvelope envelope, CancellationToken ct) => Task.FromResult(Notification);
+        public Task<PaymentNotification> VerifyAndParseWebhookAsync(WebhookEnvelope envelope, CancellationToken ct) => Task.FromResult(Notification);
         public Task<ChargeInfo> GetChargeAsync(string commerceId, string chargeId, CancellationToken ct) => throw new NotSupportedException();
         public Task<QrCharge> CreateChargeAsync(LoopaContext context, QrChargeRequest request, CancellationToken ct) => throw new NotSupportedException();
         public Task CancelChargeAsync(LoopaContext context, string chargeId, CancellationToken ct) => throw new NotSupportedException();
@@ -368,10 +366,9 @@ public class OpenpayWebhookTests
             ["X-Loopa-Timestamp"] = timestamp.ToString(CultureInfo.InvariantCulture),
             ["X-Loopa-Nonce"] = nonce,
         };
-        var verifier = new WebhookVerifier(new DictionarySecrets(new() { ["openpay/webhook-secret"] = Secret }),
-            new StaticMonitor<WebhookSecurityOptions>(new WebhookSecurityOptions()), TimeProvider.System);
+        var verifier = new WebhookVerifier(new DictionarySecrets(new() { ["openpay/webhook-secret"] = Secret }), TimeProvider.System);
         return OpenpayWebhooks.VerifyAndParseAsync(verifier, Options,
-            new BankWebhookEnvelope(headers, tamper ? Encoding.UTF8.GetBytes(body + " ") : bytes), default);
+            new WebhookEnvelope(headers, tamper ? Encoding.UTF8.GetBytes(body + " ") : bytes), default);
     }
 }
 

@@ -6,8 +6,6 @@ using ApiGatewayPay.Api.Endpoints;
 using ApiGatewayPay.Api.Middleware;
 using ApiGatewayPay.Api.Security;
 using ApiGatewayPay.Core;
-using ApiGatewayPay.Core.Ports.Messaging;
-using ApiGatewayPay.Core.UseCases.Loopa;
 using ApiGatewayPay.Infrastructure;
 using ApiGatewayPay.Infrastructure.Http;
 using ApiGatewayPay.Infrastructure.Persistence;
@@ -16,8 +14,8 @@ using ApiGatewayPay.Infrastructure.Telemetry;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
-using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Http.Json;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -35,8 +33,9 @@ if (args.Contains("--print-sqlserver-schema"))
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
 
-// Fail-fast: no arranca con configuración que mezcle entornos o deje mocks en producción.
+// Fail-fast: no arranca con configuración que mezcle entornos o deje simuladores en producción.
 EnvironmentGuard.EnsureValid(config);
+LoopaAuthConfiguration.EnsureValid(config);
 
 // ---------- Logs estructurados (JSON) con correlationId en el scope ----------
 builder.Logging.ClearProviders();
@@ -76,16 +75,16 @@ builder.Services.AddProblemDetails();
 builder.Services.AddCore();
 builder.Services.AddInfrastructure(config);
 
-// ---------- Autenticación: JWT (OIDC o emisor local) + API keys ----------
+// ---------- Autenticación: JWT propio (ES256) emitido en POST /api/v1/auth/login ----------
 builder.Services.Configure<AuthOptions>(config.GetSection(AuthOptions.Section));
 var auth = config.GetSection(AuthOptions.Section).Get<AuthOptions>() ?? new();
-if (auth.Mode == "Loopa") LoopaAuthConfiguration.EnsureValid(config);
-const string SmartScheme = "Smart";
+builder.Services.AddSingleton<GatewaySigningKey>();
+builder.Services.AddScoped<LoopaTokenService>();
+builder.Services.Configure<LoopaOfflineBundleOptions>(config.GetSection(LoopaOfflineBundleOptions.Section));
+builder.Services.AddSingleton<OfflineBundleSigningKey>();
+builder.Services.AddSingleton<OfflineBundleSealer>();
 builder.Services
-    .AddAuthentication(SmartScheme)
-    .AddPolicyScheme(SmartScheme, "JWT o API key", o => o.ForwardDefaultSelector = ctx =>
-        ctx.Request.Headers.ContainsKey(ApiKeyAuthenticationHandler.HeaderName) ? ApiKeyAuthenticationHandler.SchemeName : JwtBearerDefaults.AuthenticationScheme)
-    .AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(ApiKeyAuthenticationHandler.SchemeName, null)
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(o =>
     {
         o.MapInboundClaims = false;
@@ -98,78 +97,19 @@ builder.Services
             RequireExpirationTime = true,
             RequireSignedTokens = true,
             ClockSkew = TimeSpan.FromSeconds(30),
-            // Lista cerrada de algoritmos: bloquea "none" y la confusión HS256/RS256.
-            ValidAlgorithms = [SecurityAlgorithms.RsaSha256, SecurityAlgorithms.RsaSsaPssSha256, SecurityAlgorithms.EcdsaSha256],
+            // Solo el algoritmo con que firma el gateway: bloquea "none" y la confusión de algoritmos.
+            ValidAlgorithms = [SecurityAlgorithms.EcdsaSha256],
             NameClaimType = "sub",
+            ValidIssuer = auth.Loopa.Issuer,
+            ValidAudience = auth.Loopa.Audience,
         };
-        if (auth.Mode == "Oidc")
-        {
-            o.Authority = auth.Oidc.Authority;
-            o.Audience = auth.Oidc.Audience;
-            o.RequireHttpsMetadata = auth.Oidc.RequireHttpsMetadata;
-            o.TokenValidationParameters.ValidAudience = auth.Oidc.Audience;
-        }
-        else if (auth.Mode == "Loopa")
-        {
-            o.TokenValidationParameters.ValidIssuer = auth.Loopa.Issuer;
-            o.TokenValidationParameters.ValidAudience = auth.Loopa.Audience;
-        }
-        else
-        {
-            o.TokenValidationParameters.ValidIssuer = auth.Local.Issuer;
-            o.TokenValidationParameters.ValidAudience = auth.Local.Audience;
-        }
     });
-if (auth.Mode is "Local" or "Loopa")
-{
-    builder.Services.AddSingleton<LocalSigningKey>();
-    if (auth.Mode == "Local") builder.Services.AddScoped<LocalTokenService>();
-    else
-    {
-        builder.Services.AddScoped<LoopaLoginService>();
-        builder.Services.AddScoped<LoopaTokenService>();
-        builder.Services.AddScoped<LoopaCommerceService>();
-        builder.Services.AddScoped<LoopaProductService>();
-        builder.Services.AddScoped<LoopaPublicProfileService>();
-        builder.Services.AddScoped<LoopaSaleRegistrar>();
-        builder.Services.AddScoped<LoopaSaleService>();
-        builder.Services.AddScoped<LoopaOfflineSyncService>();
-        builder.Services.AddScoped<LoopaCaseService>();
-        builder.Services.AddScoped<LoopaPaymentWebhookService>();
-        builder.Services.AddScoped<LoopaPaymentConfirmationService>();
-        builder.Services.AddScoped<IJobHandler, ProcessLoopaPaymentWebhookHandler>();
-        builder.Services.AddScoped<LoopaTreasuryService>();
-        builder.Services.AddScoped<LoopaInvoiceService>();
-        builder.Services.Configure<LoopaOfflineBundleOptions>(config.GetSection(LoopaOfflineBundleOptions.Section));
-        builder.Services.AddSingleton<OfflineBundleSigningKey>();
-        builder.Services.AddSingleton<OfflineBundleSealer>();
-    }
-    builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
-        .Configure<LocalSigningKey>((o, key) => o.TokenValidationParameters.IssuerSigningKey = key.Key);
-}
-else
-{
-    // Las claves se obtienen del JWKS del IdP. Solo un token con auth_time (sesión interactiva) es de un humano;
-    // los de client credentials se auditan como máquina y nunca cumplen step-up ni maker-checker.
-    builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme).Configure(o =>
-        o.Events = new JwtBearerEvents
-        {
-            OnTokenValidated = ctx =>
-            {
-                if (ctx.Principal?.Identity is System.Security.Claims.ClaimsIdentity id)
-                {
-                    foreach (var claim in id.FindAll(ClaimTypesEx.ActorType).ToList()) id.RemoveClaim(claim); // el IdP no decide este claim
-                    id.AddClaim(new System.Security.Claims.Claim(ClaimTypesEx.ActorType, id.HasClaim(c => c.Type == "auth_time") ? "user" : "machine"));
-                }
-                return Task.CompletedTask;
-            },
-        });
-}
+builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+    .Configure<GatewaySigningKey>((o, key) => o.TokenValidationParameters.IssuerSigningKey = key.Key);
 
-// ---------- Autorización: deny-by-default, scopes por endpoint, step-up ----------
+// ---------- Autorización: deny-by-default, scopes por endpoint ----------
 builder.Services.AddAuthorization(Policies.Register);
 builder.Services.AddSingleton<IAuthorizationHandler, ScopeHandler>();
-builder.Services.AddSingleton<IAuthorizationHandler, StepUpHandler>();
 builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler, ProblemAuthorizationResultHandler>();
 
 // ---------- Rate limiting (API4/API6) ----------
@@ -209,7 +149,7 @@ var origins = config.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
 builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
 {
     if (origins.Length == 0) return;
-    p.WithOrigins(origins).WithMethods("GET", "POST", "PUT", "DELETE")
+    p.WithOrigins(origins).WithMethods("GET", "POST", "PUT")
         .WithHeaders("Authorization", "Content-Type", "Idempotency-Key", LoopaCommerceEndpoints.DeviceKeyHeader, CorrelationContext.HeaderName)
         .WithExposedHeaders(CorrelationContext.HeaderName, "Idempotent-Replayed")
         .SetPreflightMaxAge(TimeSpan.FromMinutes(10));
@@ -295,25 +235,20 @@ app.MapHealthChecks("/ready", new HealthCheckOptions
     },
 }).AllowAnonymous();
 
-app.MapBusinessEndpoints();
-app.MapWebhookEndpoints();
-app.MapAdminEndpoints();
-if (auth.Mode == "Local") app.MapLocalAuthEndpoints();
-if (auth.Mode == "Loopa")
-{
-    app.MapLoopaAuthEndpoints();
-    app.MapLoopaCommerceEndpoints();
-    app.MapLoopaCatalogEndpoints();
-    app.MapLoopaSaleEndpoints();
-    app.MapLoopaPaymentEndpoints();
-    app.MapLoopaSyncEndpoints();
-    app.MapLoopaCaseEndpoints();
-}
+// Solo los endpoints del documento técnico (§6), más /api/v1/auth/refresh y /logout.
+app.MapLoopaAuthEndpoints();
+app.MapLoopaCommerceEndpoints();
+app.MapLoopaCatalogEndpoints();
+app.MapLoopaSaleEndpoints();
+app.MapLoopaPaymentEndpoints();
+app.MapLoopaSyncEndpoints();
+app.MapLoopaCaseEndpoints();
 if (openApiEnabled) app.MapOpenApi("/openapi/{documentName}.json").AllowAnonymous();
 
 app.Lifetime.ApplicationStarted.Register(() => app.Logger.LogInformation(
-    "ApiGatewayPay iniciado. Entorno={Environment} Banco={Bank} Backend={Backend} Auth={Auth}",
-    app.Services.GetRequiredService<IOptions<PlatformOptions>>().Value.Environment, config["Bank:Adapter"], config["Backend:Adapter"], auth.Mode));
+    "ApiGatewayPay iniciado. Entorno={Environment} Backend=SuiteCRM Pagos={Payments} Facturación={Invoicing}",
+    app.Services.GetRequiredService<IOptions<PlatformOptions>>().Value.Environment,
+    config["Loopa:Payments:Adapter"], config["Loopa:Invoicing:Adapter"]));
 
 await app.RunAsync();
 

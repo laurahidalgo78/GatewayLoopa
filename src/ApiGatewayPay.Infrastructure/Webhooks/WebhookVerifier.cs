@@ -1,25 +1,20 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using ApiGatewayPay.Core.Ports.Bank;
 using ApiGatewayPay.Core.Ports.Security;
-using ApiGatewayPay.Core.UseCases.Webhooks;
+using ApiGatewayPay.Core.Ports.Webhooks;
 using ApiGatewayPay.Infrastructure.Crypto;
-using Microsoft.Extensions.Options;
 
-namespace ApiGatewayPay.Infrastructure.Bank.Webhooks;
+namespace ApiGatewayPay.Infrastructure.Webhooks;
 
 /// <summary>
-/// Verificación de webhooks: firma sobre "{timestamp}.{nonce}.{body}" (HMAC o RSA/ECDSA del banco),
+/// Verificación de webhooks: firma sobre "{timestamp}.{nonce}.{body}" (HMAC o RSA/ECDSA del emisor),
 /// timestamp dentro de la tolerancia y nonce presente (el anti-replay lo completa la inbox con el nonce único).
 /// </summary>
-public sealed class WebhookVerifier(ISecretProvider secrets, IOptionsMonitor<WebhookSecurityOptions> options, TimeProvider time)
+public sealed class WebhookVerifier(ISecretProvider secrets, TimeProvider time)
 {
-    public Task<(DateTime Timestamp, string Nonce)> VerifyAsync(BankWebhookEnvelope envelope, CancellationToken ct) =>
-        VerifyAsync(envelope, options.CurrentValue, ct);
-
-    /// <summary>Mismo esquema con otra configuración (cabeceras, algoritmo y secreto), p. ej. la de la pasarela de Loopa.</summary>
-    public async Task<(DateTime Timestamp, string Nonce)> VerifyAsync(BankWebhookEnvelope envelope, WebhookSecurityOptions o, CancellationToken ct)
+    /// <param name="o">Configuración del emisor (cabeceras, algoritmo y secreto), p. ej. la de la pasarela de Loopa.</param>
+    public async Task<(DateTime Timestamp, string Nonce)> VerifyAsync(WebhookEnvelope envelope, WebhookSecurityOptions o, CancellationToken ct)
     {
         var signature = Header(envelope, o.SignatureHeader) ?? throw Reject("missing_signature");
         var tsRaw = Header(envelope, o.TimestampHeader) ?? throw Reject("missing_timestamp");
@@ -57,7 +52,7 @@ public sealed class WebhookVerifier(ISecretProvider secrets, IOptionsMonitor<Web
         return ecdsa.VerifyData(data, sig, HashAlgorithmName.SHA256);
     }
 
-    private static string? Header(BankWebhookEnvelope e, string name) =>
+    private static string? Header(WebhookEnvelope e, string name) =>
         e.Headers.FirstOrDefault(h => string.Equals(h.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
 
     private static WebhookVerificationException Reject(string reason)

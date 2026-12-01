@@ -5,7 +5,7 @@ using ApiGatewayPay.Core.Ports.Security;
 using ApiGatewayPay.Infrastructure.Http;
 using Microsoft.Extensions.Logging;
 
-namespace ApiGatewayPay.Infrastructure.Bank.Tls;
+namespace ApiGatewayPay.Infrastructure.Tls;
 
 public sealed record CertificateInfo(string Integration, string Kind, string Subject, string Thumbprint, DateTime NotAfter);
 

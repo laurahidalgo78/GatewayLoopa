@@ -11,30 +11,28 @@ public class EnvironmentGuardTests
     private static Dictionary<string, string?> ValidProduction() => new()
     {
         ["Platform:Environment"] = "Production",
-        ["Bank:Adapter"] = "Real",
-        ["Bank:Real:BaseUrl"] = "https://api.banco.com",
-        ["Backend:Adapter"] = "Http",
-        ["Backend:Http:BaseUrl"] = "https://backend.empresa.com",
-        ["Auth:Mode"] = "Oidc",
         ["Secrets:Provider"] = "Vault",
         ["Persistence:Provider"] = "SqlServer",
         ["Security:RequireHttps"] = "true",
+        ["Auth:Loopa:Issuer"] = "https://api.loopa.co",
+        ["Auth:Loopa:SigningKeySecretName"] = "auth/loopa-signing-key",
+        ["Loopa:SuiteCrm:BaseUrl"] = "https://crm.loopa.co",
+        ["Loopa:OfflineBundle:SigningKeySecretName"] = "loopa/offline-bundle-signing-key",
     };
 
     [Fact]
     public void Valid_production_configuration_passes() => Assert.Empty(EnvironmentGuard.Validate(Config(ValidProduction())));
 
     [Theory]
-    [InlineData("Bank:Adapter", "Mock")]
-    [InlineData("Backend:Adapter", "Mock")]
-    [InlineData("Auth:Mode", "Local")]
     [InlineData("Secrets:Provider", "Config")]
     [InlineData("Persistence:Provider", "Sqlite")]
     [InlineData("Persistence:AutoCreateSchema", "true")]
     [InlineData("Security:RequireHttps", "false")]
-    [InlineData("Bank:Real:BaseUrl", "https://api.sandbox.banco.com")]
-    [InlineData("Bank:Real:BaseUrl", "http://api.banco.com")]
-    [InlineData("Bank:Real:Http:AllowPrivateNetworks", "true")]
+    [InlineData("Auth:Loopa:SigningKeySecretName", "")]  // clave efímera
+    [InlineData("Auth:Loopa:Issuer", "http://api.loopa.co")]
+    [InlineData("Loopa:OfflineBundle:SigningKeySecretName", "")]  // las apps no podrían verificar el paquete
+    [InlineData("Loopa:Payments:Adapter", "Mock")]  // QR de cobro simulado
+    [InlineData("Loopa:Invoicing:Adapter", "Mock")]  // facturas DIAN simuladas
     [InlineData("DevSecrets:production/x", "leaked")]
     [InlineData("ExternalServices:mail:Enabled", "true")]
     public void Production_rejects_insecure_or_mixed_settings(string key, string value)
@@ -49,8 +47,6 @@ public class EnvironmentGuardTests
     public void Production_accepts_suitecrm_over_tls_inside_an_allowed_private_network()
     {
         var cfg = ValidProduction();
-        cfg["Loopa:Adapter"] = "SuiteCrm";
-        cfg["Loopa:SuiteCrm:BaseUrl"] = "https://crm.loopa.co";
         cfg["Loopa:SuiteCrm:Http:AllowedPrivateNetworks:0"] = "10.1.2.3/32";
         Assert.Empty(EnvironmentGuard.Validate(Config(cfg)));
     }
@@ -63,34 +59,19 @@ public class EnvironmentGuardTests
     public void Production_rejects_insecure_suitecrm_settings(string key, string value)
     {
         var cfg = ValidProduction();
-        cfg["Loopa:Adapter"] = "SuiteCrm";
-        cfg["Loopa:SuiteCrm:BaseUrl"] = "https://crm.loopa.co";
         cfg[key] = value;
         Assert.NotEmpty(EnvironmentGuard.Validate(Config(cfg)));
-    }
-
-    [Fact]
-    public void Sandbox_cannot_point_to_a_production_bank_host()
-    {
-        var errors = EnvironmentGuard.Validate(Config(new()
-        {
-            ["Platform:Environment"] = "Sandbox",
-            ["Bank:Adapter"] = "Real",
-            ["Bank:Real:BaseUrl"] = "https://api.banco.com",
-            ["Platform:ProductionBankHosts:0"] = "api.banco.com",
-        }));
-        Assert.Single(errors);
     }
 
     [Fact]
     public void EnsureValid_throws_and_lists_all_problems()
     {
         var cfg = ValidProduction();
-        cfg["Bank:Adapter"] = "Mock";
-        cfg["Auth:Mode"] = "Local";
+        cfg["Loopa:Payments:Adapter"] = "Mock";
+        cfg["Secrets:Provider"] = "Config";
         var ex = Assert.Throws<InvalidOperationException>(() => EnvironmentGuard.EnsureValid(Config(cfg)));
-        Assert.Contains("Bank:Adapter", ex.Message);
-        Assert.Contains("Auth:Mode", ex.Message);
+        Assert.Contains("Loopa:Payments:Adapter", ex.Message);
+        Assert.Contains("Secrets:Provider", ex.Message);
     }
 }
 

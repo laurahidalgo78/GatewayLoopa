@@ -1,10 +1,9 @@
 using System.Text;
 using ApiGatewayPay.Core.Common;
 using ApiGatewayPay.Core.Domain.Loopa;
-using ApiGatewayPay.Core.Ports.Backend;
-using ApiGatewayPay.Core.Ports.Bank;
 using ApiGatewayPay.Core.Ports.External;
 using ApiGatewayPay.Core.Ports.Loopa;
+using ApiGatewayPay.Core.Ports.Webhooks;
 using ApiGatewayPay.Core.UseCases.Loopa;
 using ApiGatewayPay.Infrastructure.Openpay;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -337,7 +336,7 @@ public class LoopaSaleServiceTests
 
         public Task<ChargeInfo> GetChargeAsync(string commerceId, string chargeId, CancellationToken ct) => throw new NotSupportedException();
 
-        public Task<PaymentNotification> VerifyAndParseWebhookAsync(BankWebhookEnvelope envelope, CancellationToken ct) => throw new NotSupportedException();
+        public Task<PaymentNotification> VerifyAndParseWebhookAsync(WebhookEnvelope envelope, CancellationToken ct) => throw new NotSupportedException();
     }
 
     internal sealed class FakeAlerts : IAlertNotifier

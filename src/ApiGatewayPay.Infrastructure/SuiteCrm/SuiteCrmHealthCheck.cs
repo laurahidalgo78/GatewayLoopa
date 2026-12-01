@@ -1,5 +1,4 @@
 using ApiGatewayPay.Core.Common;
-using ApiGatewayPay.Core.Ports.Backend;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace ApiGatewayPay.Infrastructure.SuiteCrm;

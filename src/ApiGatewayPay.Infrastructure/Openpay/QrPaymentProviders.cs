@@ -5,10 +5,10 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using ApiGatewayPay.Core.Domain.Loopa;
-using ApiGatewayPay.Core.Ports.Bank;
 using ApiGatewayPay.Core.Ports.Loopa;
-using ApiGatewayPay.Infrastructure.Bank.Webhooks;
+using ApiGatewayPay.Core.Ports.Webhooks;
 using ApiGatewayPay.Infrastructure.SuiteCrm;
+using ApiGatewayPay.Infrastructure.Webhooks;
 using Microsoft.Extensions.Options;
 
 namespace ApiGatewayPay.Infrastructure.Openpay;
@@ -26,7 +26,7 @@ public sealed class UnavailableQrPaymentProvider : ILoopaQrPaymentProvider
     public Task<ChargeInfo> GetChargeAsync(string commerceId, string chargeId, CancellationToken ct) =>
         Task.FromResult(new ChargeInfo(chargeId, ChargeStatus.NotFound, null, 0, null));
 
-    public Task<PaymentNotification> VerifyAndParseWebhookAsync(BankWebhookEnvelope envelope, CancellationToken ct) =>
+    public Task<PaymentNotification> VerifyAndParseWebhookAsync(WebhookEnvelope envelope, CancellationToken ct) =>
         Task.FromException<PaymentNotification>(new WebhookVerificationException("payments_unavailable"));
 }
 
@@ -71,7 +71,7 @@ public sealed class SimulatedQrPaymentProvider(WebhookVerifier verifier, IOption
             ? new ChargeInfo(chargeId, ChargeStatus.Paid, amount, 0, chargeId)
             : new ChargeInfo(chargeId, ChargeStatus.NotFound, null, 0, null));
 
-    public Task<PaymentNotification> VerifyAndParseWebhookAsync(BankWebhookEnvelope envelope, CancellationToken ct) =>
+    public Task<PaymentNotification> VerifyAndParseWebhookAsync(WebhookEnvelope envelope, CancellationToken ct) =>
         OpenpayWebhooks.VerifyAndParseAsync(verifier, options.CurrentValue.Payments.Webhooks, envelope, ct);
 
     private static string Truncate(string value, int max) => value.Length <= max ? value : value[..max];
@@ -84,7 +84,7 @@ public sealed class SimulatedQrPaymentProvider(WebhookVerifier verifier, IOption
 public static partial class OpenpayWebhooks
 {
     public static async Task<PaymentNotification> VerifyAndParseAsync(
-        WebhookVerifier verifier, Core.UseCases.Webhooks.WebhookSecurityOptions options, BankWebhookEnvelope envelope, CancellationToken ct)
+        WebhookVerifier verifier, Core.Ports.Webhooks.WebhookSecurityOptions options, WebhookEnvelope envelope, CancellationToken ct)
     {
         var (_, nonce) = await verifier.VerifyAsync(envelope, options, ct);
         try

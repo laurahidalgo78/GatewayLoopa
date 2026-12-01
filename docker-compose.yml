@@ -14,10 +14,9 @@ services:
       Persistence__Provider: SqlServer
       Persistence__ConnectionString: "Server=sqlserver,1433;Database=ApiGatewayPay;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;Encrypt=True"
       Persistence__AutoCreateSchema: "true"
-      Bank__Mock__Webhooks__TargetUrl: "http://localhost:8080/v1/webhooks/bank/mock"
       Telemetry__OtlpEndpoint: "http://otel-collector:4317"
     volumes:
-      # La configuración de desarrollo (usuarios y secretos sandbox) no está en la imagen: se monta solo aquí.
+      # La configuración de desarrollo (secretos sandbox) no está en la imagen: se monta solo aquí. SuiteCRM se configura en .env.
       - ./src/ApiGatewayPay.Api/appsettings.Development.json:/app/appsettings.Development.json:ro
     ports:
       - "127.0.0.1:8080:8080"

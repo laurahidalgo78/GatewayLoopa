@@ -1,4 +1,4 @@
-using ApiGatewayPay.Core.Ports.Backend;
+using ApiGatewayPay.Core.Common;
 
 namespace ApiGatewayPay.Infrastructure.SuiteCrm;
 

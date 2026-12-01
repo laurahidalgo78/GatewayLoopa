@@ -67,8 +67,9 @@ Con `Secrets:Provider=Environment`: `SECRET_SANDBOX_SUITECRM_SERVICE_CLIENT_SECR
 
 ## 3. Configuración
 
+El gateway no arranca sin estos valores: los valida al iniciar y lista lo que falta.
+
 ```powershell
-$env:Loopa__Adapter = "SuiteCrm"
 $env:Loopa__SuiteCrm__BaseUrl = "https://crm.tu-dominio.com"
 $env:Loopa__SuiteCrm__ServiceClient__ClientId = "<client_id client_credentials>"
 $env:Loopa__SuiteCrm__UserClient__ClientId = "<client_id password grant>"
@@ -98,9 +99,9 @@ El cliente saliente bloquea por diseño HTTP sin TLS y las redes privadas (anti-
 2. **Sintaxis de filtros:** lista `Accounts` con un filtro por `name`. Si el log muestra *"SuiteCRM devolvió N registros … que no cumplen el filtro"*, cambia `FilterStyle` a `OperatorKey`.
 3. **Formato de respuesta:** confirma si los atributos llegan como texto (`"1"`, `"41300.000000"`) y en qué formato llegan las fechas. El cliente acepta ambas variantes, pero conviene documentar la real.
 4. **Listado de relaciones:** prueba `GET /Api/V8/module/Accounts/{id}/relationships/accounts_lp_lp_parametrizacion_1`. No está en el contrato y lo necesitan las siguientes fases.
-5. **Inicio de sesión:** con `Auth:Mode=Loopa`, haz `POST /api/v1/auth/login` con un usuario de prueba de cada perfil y revisa `role` y `comercio_id` en la respuesta.
+5. **Inicio de sesión:** haz `POST /api/v1/auth/login` con un usuario de prueba de cada perfil y revisa `role` y `comercio_id` en la respuesta.
 
-## 6. Inicio de sesión de usuarios (`Auth:Mode=Loopa`)
+## 6. Inicio de sesión de usuarios
 
 El gateway emite su propio JWT y es el único punto de entrada para la App Móvil y el Portal Angular (documento técnico §3.2 y §6).
 
@@ -146,14 +147,13 @@ Si un usuario tiene varios roles, sus scopes se suman y `role` es el de mayor pr
 ### Configuración
 
 ```powershell
-$env:Auth__Mode = "Loopa"
 $env:Loopa__SuiteCrm__UserClient__ClientId = "<client_id password grant>"
-$env:Auth__Loopa__Issuer = "https://api.tu-dominio.com"          # producción: https
+$env:Auth__Loopa__Issuer = "https://api.tu-dominio.com/loopa"    # producción: https
 $env:Auth__Loopa__SigningKeySecretName = "auth/loopa-signing-key" # producción: obligatorio (PEM EC P-256)
 ```
 
 - **Desarrollo:** sin `SigningKeySecretName` se usa una clave efímera, y los tokens dejan de valer al reiniciar.
-- **Producción:** `EnvironmentGuard` exige clave persistente, `Issuer` https y `Loopa:Adapter=SuiteCrm`.
+- **Producción:** `EnvironmentGuard` exige clave persistente e `Issuer` https.
 - **Base de datos:**
   - SQL Server: ejecuta `db/sqlserver/003 - Sesiones Loopa.sql`.
   - SQLite de desarrollo: si `apigatewaypay-dev.db` ya existía, bórrala para que se cree la tabla `loopa_sessions`.

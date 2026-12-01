@@ -3,7 +3,6 @@ using System.Text;
 using System.Text.Json;
 using ApiGatewayPay.Core;
 using ApiGatewayPay.Core.Common;
-using ApiGatewayPay.Core.Ports.Backend;
 using ApiGatewayPay.Infrastructure;
 using ApiGatewayPay.Infrastructure.Http;
 using ApiGatewayPay.Infrastructure.SuiteCrm;
@@ -306,7 +305,6 @@ public class SuiteCrmClientTests
 
     public static LoopaOptions Options() => new()
     {
-        Adapter = "SuiteCrm",
         SuiteCrm = new SuiteCrmOptions { BaseUrl = "https://crm.loopa.test", ServiceClient = { ClientId = "gateway-test" } },
     };
 
@@ -413,9 +411,9 @@ public class SuiteCrmWiringTests
 {
     private static readonly Dictionary<string, string?> Valid = new()
     {
-        ["Loopa:Adapter"] = "SuiteCrm",
         ["Loopa:SuiteCrm:BaseUrl"] = "https://crm.loopa.test",
         ["Loopa:SuiteCrm:ServiceClient:ClientId"] = "gateway-test",
+        ["Loopa:SuiteCrm:UserClient:ClientId"] = "gateway-users-test",
     };
 
     [Fact]
@@ -428,14 +426,11 @@ public class SuiteCrmWiringTests
     }
 
     [Fact]
-    public void Loopa_is_disabled_by_default()
-    {
-        using var provider = Build(new());
-        Assert.Null(provider.GetService<SuiteCrmClientFactory>());
-    }
+    public void The_gateway_does_not_start_without_suitecrm() => Assert.Throws<InvalidOperationException>(() => Build(new()));
 
     [Theory]
-    [InlineData("Loopa:Adapter", "Otro")]
+    [InlineData("Loopa:Payments:Adapter", "Otro")]
+    [InlineData("Loopa:SuiteCrm:UserClient:ClientId", "")]
     [InlineData("Loopa:SuiteCrm:BaseUrl", "crm.loopa.test")]
     [InlineData("Loopa:SuiteCrm:BaseUrl", "https://usuario:clave@crm.loopa.test")]
     [InlineData("Loopa:SuiteCrm:ServiceClient:ClientId", "")]

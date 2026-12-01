@@ -1,12 +1,11 @@
 using System.Text.Json;
 using ApiGatewayPay.Core.Common;
 using ApiGatewayPay.Core.Domain.Loopa;
-using ApiGatewayPay.Core.Ports.Bank;
 using ApiGatewayPay.Core.Ports.External;
 using ApiGatewayPay.Core.Ports.Loopa;
 using ApiGatewayPay.Core.Ports.Messaging;
 using ApiGatewayPay.Core.Ports.Persistence;
-using ApiGatewayPay.Core.UseCases.Webhooks;
+using ApiGatewayPay.Core.Ports.Webhooks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -28,7 +27,7 @@ public sealed class LoopaPaymentWebhookService(
     public const string Provider = "openpay";
     private static readonly TimeSpan NonceWindow = TimeSpan.FromMinutes(10);
 
-    public async Task<WebhookIngestResult> IngestAsync(BankWebhookEnvelope envelope, CancellationToken ct)
+    public async Task<WebhookIngestResult> IngestAsync(WebhookEnvelope envelope, CancellationToken ct)
     {
         if (!features.CurrentValue.Webhooks) throw AppException.Unavailable("webhooks_disabled", "Webhooks deshabilitados.");
         if (!provider.IsAvailable) throw AppException.Unavailable("payments_unavailable", "No hay pasarela de pagos configurada.");
@@ -41,7 +40,7 @@ public sealed class LoopaPaymentWebhookService(
         if (await inbox.ExistsAsync(Provider, notification.EventId, ct)) return WebhookIngestResult.Duplicate;
 
         var item = new WebhookInboxItem(Guid.CreateVersion7(), Provider, notification.EventId, notification.EventType,
-            notification.ChargeId, null, null, null, time.GetUtcNow().UtcDateTime);
+            notification.ChargeId, time.GetUtcNow().UtcDateTime);
         inbox.Add(item);
         jobs.Enqueue(JobTypes.ProcessLoopaPaymentWebhook, new WebhookJob(item.Id));
         try
@@ -151,7 +150,7 @@ public sealed class ProcessLoopaPaymentWebhookHandler(IWebhookInbox inbox, IUnit
         var item = await inbox.GetAsync(job.InboxId, ct);
         if (item is null) return JobResult.Dead("inbox_item_not_found");
 
-        var result = await confirmations.ProcessAsync(item.EventType, item.EndToEndId, ct);
+        var result = await confirmations.ProcessAsync(item.EventType, item.Reference, ct);
         await inbox.MarkProcessedAsync(item.Id, result, ct);
         await uow.SaveChangesAsync(ct);
         return JobResult.Done();

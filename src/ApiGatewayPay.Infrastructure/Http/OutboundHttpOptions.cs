@@ -21,7 +21,7 @@ public sealed class OutboundHttpOptions
     public int CircuitBreakerBreakSeconds { get; set; } = 30;
     /// <summary>Pins SHA-256 (base64) del SubjectPublicKeyInfo de algún certificado de la cadena. Incluya un pin de respaldo.</summary>
     public List<string> PinnedSpkiSha256 { get; set; } = [];
-    /// <summary>CA privada del banco (PEM en el gestor de secretos). Si se define, solo se confía en ella.</summary>
+    /// <summary>CA privada de la integración (PEM en el gestor de secretos). Si se define, solo se confía en ella.</summary>
     public string? CustomRootCaSecretName { get; set; }
     public ClientCertificateOptions? ClientCertificate { get; set; }
     public bool CheckCertificateRevocation { get; set; } = true;

@@ -6,7 +6,7 @@ using Microsoft.Extensions.Logging;
 
 namespace ApiGatewayPay.Infrastructure.Messaging;
 
-/// <summary>Purga nonces expirados, trabajos terminados antiguos y refresh tokens vencidos. Nunca toca el libro.</summary>
+/// <summary>Purga nonces expirados, trabajos terminados antiguos y refresh tokens vencidos.</summary>
 public sealed class HousekeepingWorker(IServiceScopeFactory scopes, TimeProvider time, ILogger<HousekeepingWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)

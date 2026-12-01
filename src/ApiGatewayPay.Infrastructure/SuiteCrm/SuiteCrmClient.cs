@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using ApiGatewayPay.Core.Common;
-using ApiGatewayPay.Core.Ports.Backend;
 using ApiGatewayPay.Core.Ports.Loopa;
 using ApiGatewayPay.Core.Ports.Security;
 using ApiGatewayPay.Infrastructure.SuiteCrm.Auth;

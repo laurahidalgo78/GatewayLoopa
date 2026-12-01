@@ -1,27 +1,20 @@
 # Reglas de alerta (Prometheus). Enrutar severity=critical a guardia 24/7 (PagerDuty/Opsgenie) vía Alertmanager.
 groups:
-  - name: apigatewaypay-banking
+  - name: apigatewaypay-loopa
     rules:
-      - alert: BankKillSwitchActive
-        expr: max(agp_bank_kill_switch_active) > 0
-        for: 1m
-        labels: { severity: critical }
-        annotations:
-          summary: "Conexión bancaria suspendida por kill switch"
-          runbook: "docs/respuesta-incidentes.md#kill-switch"
-
-      - alert: ReconciliationDiscrepancies
-        expr: increase(agp_alerts_total{code="reconciliation_discrepancies"}[1h]) > 0
-        labels: { severity: critical }
-        annotations:
-          summary: "La conciliación encontró discrepancias graves"
-          runbook: "docs/respuesta-incidentes.md#discrepancias-de-conciliacion"
-
-      - alert: PaymentsStuckOrManualReview
-        expr: increase(agp_alerts_total{code=~"payment_stuck|payment_requires_manual_review|bank_amount_mismatch"}[30m]) > 0
+      - alert: LoopaSaleNeedsReview
+        expr: increase(agp_alerts_total{code="loopa_sale_needs_review"}[15m]) > 0
         labels: { severity: high }
         annotations:
-          summary: "Pagos sin estado final o que requieren revisión manual"
+          summary: "Venta incompleta en SuiteCRM que requiere revisión manual"
+          runbook: "docs/respuesta-incidentes.md#venta-incompleta"
+
+      - alert: LoopaPaymentNotApplied
+        expr: increase(agp_alerts_total{code=~"loopa_payment_.*"}[30m]) > 0
+        labels: { severity: high }
+        annotations:
+          summary: "Pago confirmado por la pasarela que no se pudo aplicar a una venta"
+          runbook: "docs/respuesta-incidentes.md#pago-no-aplicado"
 
       - alert: DeadLetterJobs
         expr: increase(agp_jobs_processed_total{outcome="Dead"}[15m]) > 0
@@ -29,18 +22,18 @@ groups:
         annotations:
           summary: "Trabajos en dead-letter (revisar tabla jobs con Status=Dead)"
 
-      - alert: BankCircuitOpen
-        expr: increase(agp_outbound_circuit_opened_total{integration=~"bank.*"}[5m]) > 0
+      - alert: SuiteCrmCircuitOpen
+        expr: increase(agp_outbound_circuit_opened_total{integration=~"suitecrm.*"}[5m]) > 0
         labels: { severity: high }
         annotations:
-          summary: "Circuit breaker abierto hacia el banco"
+          summary: "Circuit breaker abierto hacia SuiteCRM"
 
-      - alert: BankLatencyHigh
-        expr: histogram_quantile(0.95, sum by (le) (rate(agp_outbound_duration_milliseconds_bucket{integration="bank"}[5m]))) > 5000
+      - alert: SuiteCrmLatencyHigh
+        expr: histogram_quantile(0.95, sum by (le) (rate(agp_outbound_duration_milliseconds_bucket{integration="suitecrm"}[5m]))) > 3000
         for: 10m
         labels: { severity: warning }
         annotations:
-          summary: "p95 de latencia al banco > 5 s"
+          summary: "p95 de latencia a SuiteCRM > 3 s"
 
       - alert: CertificateExpiringSoon
         expr: min by (certificate) (agp_certificates_days_to_expiry) < 30
