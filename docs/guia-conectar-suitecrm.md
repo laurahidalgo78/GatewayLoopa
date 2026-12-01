@@ -28,6 +28,7 @@ La API Gateway consume **SuiteCRM API V8** (JSON:API + OAuth2) como núcleo de d
 | Facturación | `Core/UseCases/Loopa/LoopaInvoiceService.cs`, `Infrastructure/SuiteCrm/SuiteCrmInvoiceGateway.cs` | Adquiriente, numeración y emisión DIAN |
 | Proveedor DIAN | `Infrastructure/Invoicing/InvoicingProviders.cs` | Interfaz del proveedor tecnológico; simulador para desarrollo |
 | Sincronización offline | `Core/UseCases/Loopa/LoopaOfflineSyncService.cs` | Ventas sin conexión por lote, conflictos y conciliación |
+| Soporte | `Core/UseCases/Loopa/LoopaCaseService.cs`, `Infrastructure/SuiteCrm/SuiteCrmCaseGateway.cs` | Casos (Cases) del comercio |
 
 Reglas del cliente:
 
@@ -438,3 +439,23 @@ Permiso `sync:offline` (cajero y administrador). Al recuperar la conexión, la a
 - **Claves de lista:** `Offline_Contingencia` y `Conflicto_Revision` siguen la convención de `Online` y `Sincronizado`, que sí están en el contrato.
 - **Medios QR:** se reconocen por el prefijo de su clave en `qr_offline_medios_habilitados_c`: `nequi…`, `daviplata…`, y cualquier otro cuenta como banco para `transferencia`.
 - **Egresos sin conexión:** no se sincronizan en esta versión.
+
+## 13. Casos de soporte (`GET` / `POST /api/v1/casos`)
+
+Módulo nativo `Cases`: tickets de soporte y reclamos del comercio, atendidos por el equipo de Loopa (§4.2 punto 10). Los cuatro perfiles tienen `casos:read` y `casos:write`; se usa el token del usuario.
+
+- **`POST`:** cuerpo `{ "asunto", "descripcion", "prioridad" }`.
+  - `prioridad` es `alta | media | baja` (por defecto `media`) y se guarda como `P1 | P2 | P3`.
+  - El caso se crea en `New` con `account_id` del comercio y responde `201` con el número de caso (`case_number`).
+  - El texto no admite `<`, `>` ni caracteres de control; la descripción sí admite saltos de línea. Así no se inyecta HTML en la interfaz de SuiteCRM donde se atienden los casos.
+- **`GET`:** `?pagina=&limite=` (1 a 100, por defecto 20), los más recientes primero (`sort=-date_entered`).
+  - Cada usuario ve todos los casos de su comercio, no solo los que creó.
+  - Devuelve número, asunto, descripción, estado (`nuevo | asignado | pendiente_informacion | cerrado | rechazado | duplicado`), `abierto`, prioridad, `resolucion` (respuesta del equipo de Loopa) y fechas.
+  - Los registros de otro comercio se descartan aunque SuiteCRM los devuelva.
+- **Fuera de alcance:** el documento solo nombra `GET/POST /casos`, así que no hay detalle por caso ni hilo de comentarios (`AOP_Case_Updates`).
+
+**Supuestos a confirmar en la prueba de humo:**
+- **Vínculo con el comercio:** el campo nativo `account_id` de `Cases` (relación Accounts → Cases). Los módulos de Loopa usan `account_id_c`.
+- **Claves de estado:** `New` y `P1/P2/P3` vienen del contrato. Los demás estados se leen en las dos variantes de SuiteCRM: la clásica (`Assigned`, `Closed`…) y la de AOP (`Open_Assigned`, `Closed_Closed`…).
+- **Orden:** que la API V8 acepte `sort=-date_entered`.
+- **Permisos:** que los roles ACL de SuiteCRM permitan listar y crear casos.

@@ -25,7 +25,7 @@ public enum SuiteCrmFilterStyle
 
 public sealed record SuiteCrmFilter(string Field, SuiteCrmOperator Operator, object Value);
 
-/// <summary>Consulta de listado: filtros (un filtro por campo, combinados con AND) y paginación.</summary>
+/// <summary>Consulta de listado: filtros (un filtro por campo, combinados con AND), orden y paginación.</summary>
 public sealed class SuiteCrmQuery
 {
     private readonly List<SuiteCrmFilter> _filters = [];
@@ -33,6 +33,8 @@ public sealed class SuiteCrmQuery
     public IReadOnlyList<SuiteCrmFilter> Filters => _filters;
     public int PageNumber { get; private set; } = 1;
     public int PageSize { get; private set; } = 20;
+    public string? SortField { get; private set; }
+    public bool SortDescending { get; private set; }
 
     public SuiteCrmQuery Where(string field, SuiteCrmOperator op, object value)
     {
@@ -42,6 +44,15 @@ public sealed class SuiteCrmQuery
         if (_filters.Any(f => f.Field == field))
             throw new ArgumentException($"Ya existe un filtro sobre {field}.", nameof(field));
         _filters.Add(new SuiteCrmFilter(field, op, value));
+        return this;
+    }
+
+    /// <summary>Orden del listado: sort=campo o sort=-campo (API V8).</summary>
+    public SuiteCrmQuery OrderBy(string field, bool descending = false)
+    {
+        JsonApi.EnsureFieldName(field);
+        SortField = field;
+        SortDescending = descending;
         return this;
     }
 
@@ -72,6 +83,7 @@ public sealed class SuiteCrmQuery
                 parts.Add($"filter[{filter.Field}][{op}]={value}");
             }
         }
+        if (SortField is not null) parts.Add($"sort={(SortDescending ? "-" : "")}{SortField}");
         parts.Add($"page[number]={PageNumber}");
         parts.Add($"page[size]={Math.Min(PageSize, maxPageSize)}");
         return string.Join('&', parts);

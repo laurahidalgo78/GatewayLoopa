@@ -134,6 +134,7 @@ if (auth.Mode is "Local" or "Loopa")
         builder.Services.AddScoped<LoopaSaleRegistrar>();
         builder.Services.AddScoped<LoopaSaleService>();
         builder.Services.AddScoped<LoopaOfflineSyncService>();
+        builder.Services.AddScoped<LoopaCaseService>();
         builder.Services.AddScoped<LoopaPaymentWebhookService>();
         builder.Services.AddScoped<LoopaPaymentConfirmationService>();
         builder.Services.AddScoped<IJobHandler, ProcessLoopaPaymentWebhookHandler>();
@@ -306,6 +307,7 @@ if (auth.Mode == "Loopa")
     app.MapLoopaSaleEndpoints();
     app.MapLoopaPaymentEndpoints();
     app.MapLoopaSyncEndpoints();
+    app.MapLoopaCaseEndpoints();
 }
 if (openApiEnabled) app.MapOpenApi("/openapi/{documentName}.json").AllowAnonymous();
 

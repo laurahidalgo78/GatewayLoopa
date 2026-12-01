@@ -97,6 +97,7 @@ public sealed class FakeSuiteCrm
                 Record("LP_LP_Ventas", p[(p.LastIndexOf('/') + 1)..]) is { } sale ? Data(sale.ToJsonString()) : new HttpResponseMessage(HttpStatusCode.NotFound),
             ("POST", var p) when p.Contains("/relationships/", StringComparison.Ordinal) => Json(HttpStatusCode.OK, """{"meta":{"message":"ok"}}""", VndApi),
             ("GET", "/Api/V8/module/Contacts") => Data(Filtered("Contacts", query)),
+            ("GET", "/Api/V8/module/Cases") => Data(Filtered("Cases", query, ForeignCase)),
             ("POST", "/Api/V8/module") => Create(body!),
             ("PATCH", "/Api/V8/module") => Update(body!),
             ("GET", var p) when StoredRecord(p) is { } stored => Data(stored),
@@ -123,6 +124,11 @@ public sealed class FakeSuiteCrm
             .Select(r => r.ToJsonString());
         return "[" + string.Join(',', matches.Concat(extra)) + "]";
     }
+
+    /// <summary>Caso de otro comercio que este SuiteCRM "mal configurado" devuelve siempre: el gateway debe descartarlo.</summary>
+    private const string ForeignCase = """
+        {"type":"Cases","id":"caso-ajeno","attributes":{"name":"Caso de otro comercio","account_id":"otro-comercio","status":"New","priority":"P1"}}
+        """;
 
     /// <summary>Movimiento de otro comercio que este SuiteCRM "mal configurado" devuelve siempre: el gateway debe descartarlo.</summary>
     private const string ForeignPayment = """
@@ -206,6 +212,7 @@ public sealed class FakeSuiteCrm
         if (_failingCreates.ContainsKey(type)) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
         var id = type == "AOS_Products" ? CreatedId : $"{type.ToLowerInvariant()}-{Interlocked.Increment(ref _ids)}";
         data["id"] = id;
+        if (type == "Cases") data["attributes"]!["case_number"] = (1000 + Interlocked.Increment(ref _ids)).ToString(System.Globalization.CultureInfo.InvariantCulture);
         _records[$"{type}/{id}"] = (JsonObject)data.DeepClone();
         return Json(HttpStatusCode.Created, new JsonObject { ["data"] = data.DeepClone() }.ToJsonString(), VndApi);
     }

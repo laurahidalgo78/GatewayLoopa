@@ -209,6 +209,7 @@ public static class InfrastructureServiceCollectionExtensions
                 services.AddScoped<ILoopaSaleRequestStore, EfLoopaSaleRequestStore>();
                 services.AddScoped<ILoopaTreasuryGateway, SuiteCrmTreasuryGateway>();
                 services.AddScoped<ILoopaInvoiceGateway, SuiteCrmInvoiceGateway>();
+                services.AddScoped<ILoopaCaseGateway, SuiteCrmCaseGateway>();
                 services.AddScoped<ILoopaInvoiceStore, EfLoopaInvoiceStore>();
                 _ = options.Invoicing.Adapter switch
                 {
