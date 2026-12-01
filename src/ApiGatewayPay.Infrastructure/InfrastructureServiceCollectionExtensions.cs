@@ -59,6 +59,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.Configure<LoopaOptions>(config.GetSection(LoopaOptions.Section));
         services.Configure<LoopaAccessOptions>(config.GetSection(LoopaAccessOptions.Section));
         services.Configure<LoopaSaleOptions>(config.GetSection(LoopaSaleOptions.Section));
+        services.Configure<LoopaSyncOptions>(config.GetSection(LoopaSyncOptions.Section));
         services.AddMemoryCache();
 
         AddSecrets(services, config);

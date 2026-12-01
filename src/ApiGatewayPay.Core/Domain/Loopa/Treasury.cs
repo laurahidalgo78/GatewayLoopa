@@ -34,7 +34,10 @@ public sealed record TreasuryFilter(TreasuryType? Type, DateTime? From, DateTime
 
 /// <summary>Ingreso de una venta pagada (LP_Pagos tipo Ingreso).</summary>
 /// <param name="ExternalReference">Código de la venta (manual) o id de la transacción de la pasarela (QR).</param>
-public sealed record IncomeRecord(string SaleCode, SalePaymentMethod Method, long GrossMinor, long FeeMinor, string ExternalReference, DateTime Date);
+/// <param name="Notes">Observaciones; sin ellas, "Venta {código}".</param>
+public sealed record IncomeRecord(
+    string SaleCode, SalePaymentMethod Method, long GrossMinor, long FeeMinor, string ExternalReference, DateTime Date,
+    ReconciliationStatus Reconciliation = ReconciliationStatus.Confirmed, string? Notes = null);
 
 /// <summary>Estado de una orden de cobro según la pasarela (consulta autenticada).</summary>
 public enum ChargeStatus

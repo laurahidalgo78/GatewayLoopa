@@ -238,22 +238,26 @@ public class LoopaSaleServiceTests
         Assert.Equal(SaleStatus.Expired, (await Service().GetStateAsync(Context, "venta-1", default)).Status);
     }
 
-    private LoopaSaleService Service() => new(new FakeCommerce(() => _settings), new FakeProducts(), _sales, _qr, _requests, _alerts,
-        new StaticMonitor<LoopaSaleOptions>(new LoopaSaleOptions()), _time, NullLogger<LoopaSaleService>.Instance);
+    private LoopaSaleService Service()
+    {
+        var options = new StaticMonitor<LoopaSaleOptions>(new LoopaSaleOptions());
+        return new(new FakeCommerce(() => _settings), new FakeProducts(), _sales, _qr,
+            new LoopaSaleRegistrar(_sales, _qr, _requests, _alerts, options, _time, NullLogger<LoopaSaleRegistrar>.Instance), options, _time);
+    }
 
     private static CommerceSettings Settings(bool tips = true, bool discounts = true) => new("acc-1",
         new PaymentGatewaySettings(true, "m", "pk", "sandbox", null), new InvoicingSettings(false, null, null, null, null, null, null),
         new SalesSettings(true, true, "hibrido", tips, discounts), new AiSettings(false, null, null, false),
         new OfflineSettings(true, [], null), new PlanSettings(null, null, null));
 
-    private sealed class FakeCommerce(Func<CommerceSettings> settings) : ILoopaCommerceGateway
+    internal sealed class FakeCommerce(Func<CommerceSettings> settings) : ILoopaCommerceGateway
     {
         public Task<CommerceSettings?> GetSettingsAsync(LoopaContext context, CancellationToken ct) => Task.FromResult<CommerceSettings?>(settings());
 
         public Task<string?> GetOfflineQrTemplateAsync(LoopaContext context, CancellationToken ct) => Task.FromResult<string?>(null);
     }
 
-    private sealed class FakeProducts : ILoopaProductGateway
+    internal sealed class FakeProducts : ILoopaProductGateway
     {
         public Task<Product?> GetAsync(LoopaContext context, string productId, CancellationToken ct) => Task.FromResult(productId switch
         {
@@ -267,10 +271,12 @@ public class LoopaSaleServiceTests
         public Task UpdateAsync(LoopaContext context, string productId, ProductDraft draft, CancellationToken ct) => throw new NotSupportedException();
     }
 
-    private sealed class FakeSales : ILoopaSalesGateway
+    internal sealed class FakeSales : ILoopaSalesGateway
     {
         private int _ids;
         public List<string> Calls { get; } = [];
+        public List<SaleDraft> Drafts { get; } = [];
+        public List<IncomeRecord> Incomes { get; } = [];
         public string? FailOn { get; set; }
         public bool FailVoid { get; set; }
         public string? ExistingSaleId { get; set; }
@@ -280,12 +286,17 @@ public class LoopaSaleServiceTests
 
         public async Task<string> CreateSaleAsync(LoopaContext context, SaleDraft draft, CancellationToken ct)
         {
+            Drafts.Add(draft);
             await Step("create");
             return $"venta-{++_ids}";
         }
 
         public Task AddLinesAsync(LoopaContext context, string saleId, SaleDraft draft, CancellationToken ct) => Step("lines");
-        public Task RecordIncomeAsync(LoopaContext context, string saleId, IncomeRecord income, CancellationToken ct) => Step("income");
+        public Task RecordIncomeAsync(LoopaContext context, string saleId, IncomeRecord income, CancellationToken ct)
+        {
+            Incomes.Add(income);
+            return Step("income");
+        }
         public Task<bool> HasIncomeAsync(LoopaContext context, string saleId, string externalReference, CancellationToken ct) => Task.FromResult(false);
         public Task MarkPaidAsync(LoopaContext context, string saleId, CancellationToken ct) => Step("paid");
         public Task<IReadOnlyList<SaleLine>> GetLinesAsync(LoopaContext context, string saleId, CancellationToken ct) => Task.FromResult<IReadOnlyList<SaleLine>>([]);
@@ -309,7 +320,7 @@ public class LoopaSaleServiceTests
         }
     }
 
-    private sealed class FakeQr : ILoopaQrPaymentProvider
+    internal sealed class FakeQr : ILoopaQrPaymentProvider
     {
         public bool Available { get; set; } = true;
         public List<string> Cancelled { get; } = [];
@@ -329,7 +340,7 @@ public class LoopaSaleServiceTests
         public Task<PaymentNotification> VerifyAndParseWebhookAsync(BankWebhookEnvelope envelope, CancellationToken ct) => throw new NotSupportedException();
     }
 
-    private sealed class FakeAlerts : IAlertNotifier
+    internal sealed class FakeAlerts : IAlertNotifier
     {
         public List<Alert> Sent { get; } = [];
 
@@ -340,7 +351,7 @@ public class LoopaSaleServiceTests
         }
     }
 
-    private sealed class InMemorySaleRequests : ILoopaSaleRequestStore
+    internal sealed class InMemorySaleRequests : ILoopaSaleRequestStore
     {
         private readonly Dictionary<string, SaleRequestRecord> _records = [];
 

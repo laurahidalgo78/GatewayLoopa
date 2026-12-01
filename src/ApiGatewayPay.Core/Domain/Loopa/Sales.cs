@@ -31,9 +31,17 @@ public sealed record SaleLine(
 public sealed record SaleTotals(long SubtotalMinor, long DiscountMinor, long TaxMinor, long TipMinor, long TotalMinor);
 
 /// <summary>Venta calculada y validada, lista para registrarse en el backend.</summary>
+/// <param name="Offline">Solo en ventas hechas sin conexión (origen Offline Contingencia).</param>
 public sealed record SaleDraft(
     string Code, string IdempotencyKey, SalePaymentMethod Method, SaleStatus Status, IReadOnlyList<SaleLine> Lines,
-    SaleTotals Totals, string? ReceiptUrl, DateTime SoldAt);
+    SaleTotals Totals, string? ReceiptUrl, DateTime SoldAt, OfflineSaleInfo? Offline = null);
+
+/// <summary>Datos de una venta hecha sin conexión y sincronizada después (documento técnico §4.2.3 y §5.4).</summary>
+/// <param name="QrLocked">Cobrada con QR local de monto y destino bloqueados (qr_offline_bloqueado_c).</param>
+/// <param name="ChargedMinor">Monto cobrado en el dispositivo: es el del Ingreso aunque no cuadre con el calculado.</param>
+/// <param name="Conflicts">Motivos de revisión; con alguno, la venta queda en Conflicto Revision.</param>
+public sealed record OfflineSaleInfo(
+    DateTime DeviceCreatedAt, bool QrLocked, long ChargedMinor, ReconciliationStatus Reconciliation, IReadOnlyList<string> Conflicts);
 
 /// <summary>Orden de cobro QR Bre-B (Openpay): payload EMVCo que la app muestra al cliente.</summary>
 public sealed record QrCharge(string ChargeId, string Payload, DateTime ExpiresAt);

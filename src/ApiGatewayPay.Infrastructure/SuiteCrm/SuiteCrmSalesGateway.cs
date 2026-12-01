@@ -6,7 +6,8 @@ namespace ApiGatewayPay.Infrastructure.SuiteCrm;
 /// <summary>
 /// Ventas en SuiteCRM con el token del usuario: LP_Ventas, LP_VentaItems (relación lp_lp_ventas_lp_lp_ventaitems) y el
 /// Ingreso en LP_Pagos (lp_lp_ventas_lp_lp_pagos). El comercio va en account_id_c (documento técnico §4.2.3) y además en la
-/// relación accounts_lp_lp_ventas_1 del contrato. Montos en pesos (decimal), fechas en UTC.
+/// relación accounts_lp_lp_ventas_1 del contrato. Montos en pesos (decimal), fechas en UTC. Claves del contrato: Online y
+/// Sincronizado; Offline_Contingencia y Conflicto_Revision siguen la misma convención (por confirmar).
 /// </summary>
 public sealed class SuiteCrmSalesGateway(SuiteCrmClientFactory clients, ILoopaSessionStore sessions) : ILoopaSalesGateway
 {
@@ -26,7 +27,8 @@ public sealed class SuiteCrmSalesGateway(SuiteCrmClientFactory clients, ILoopaSe
     public async Task<string> CreateSaleAsync(LoopaContext context, SaleDraft draft, CancellationToken ct)
     {
         var t = draft.Totals;
-        var record = await Client(context).CreateAsync(LoopaModule.Ventas, new Dictionary<string, object?>
+        var offline = draft.Offline;
+        var attributes = new Dictionary<string, object?>
         {
             ["name"] = draft.Code,
             [CommerceField] = context.CommerceId,
@@ -40,12 +42,13 @@ public sealed class SuiteCrmSalesGateway(SuiteCrmClientFactory clients, ILoopaSe
             ["estado_pago_c"] = SuiteCrmSaleKeys.Status(draft.Status),
             ["comprobante_manual_url_c"] = draft.ReceiptUrl,
             ["facturada_electronicamente_c"] = false,
-            ["origen_registro_c"] = "Online",
+            ["origen_registro_c"] = offline is null ? "Online" : "Offline_Contingencia",
             [KeyField] = draft.IdempotencyKey,
-            ["qr_offline_bloqueado_c"] = false,
-            ["estado_sincronizacion_c"] = "Sincronizado",
-        }, ct);
-        return record.Id;
+            ["qr_offline_bloqueado_c"] = offline?.QrLocked ?? false,
+            ["estado_sincronizacion_c"] = offline is { Conflicts.Count: > 0 } ? "Conflicto_Revision" : "Sincronizado",
+        };
+        if (offline is not null) attributes["fecha_creacion_dispositivo_c"] = offline.DeviceCreatedAt;
+        return (await Client(context).CreateAsync(LoopaModule.Ventas, attributes, ct)).Id;
     }
 
     public async Task AddLinesAsync(LoopaContext context, string saleId, SaleDraft draft, CancellationToken ct)
@@ -84,9 +87,9 @@ public sealed class SuiteCrmSalesGateway(SuiteCrmClientFactory clients, ILoopaSe
             ["comision_pasarela_c"] = Pesos(income.FeeMinor),
             ["monto_neto_c"] = Pesos(income.GrossMinor - income.FeeMinor),
             ["referencia_externa_c"] = income.ExternalReference,
-            ["estado_conciliacion_c"] = SuiteCrmTreasuryKeys.Status(ReconciliationStatus.Confirmed),
+            ["estado_conciliacion_c"] = SuiteCrmTreasuryKeys.Status(income.Reconciliation),
             ["fecha_movimiento_c"] = income.Date,
-            ["observaciones_c"] = $"Venta {income.SaleCode}",
+            ["observaciones_c"] = income.Notes ?? $"Venta {income.SaleCode}",
         }, ct);
         await client.LinkAsync(LoopaRelationship.VentaPagos, saleId, record.Id, ct);
     }

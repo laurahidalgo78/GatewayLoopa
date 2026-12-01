@@ -21,12 +21,13 @@ La API Gateway consume **SuiteCRM API V8** (JSON:API + OAuth2) como núcleo de d
 | Paquete offline | `Api/Security/OfflineBundleSealer.cs` | JWS ES256 dentro de un JWE ECDH-ES + A256GCM para el dispositivo |
 | Productos | `Infrastructure/SuiteCrm/SuiteCrmProductGateway.cs`, `SuiteCrmProducts.cs` | Catálogo filtrado y asignado al comercio del token |
 | Micrositio | `Infrastructure/SuiteCrm/SuiteCrmPublicProfileGateway.cs` | Perfil público con lista blanca de campos, URLs https y caché |
-| Ventas | `Core/UseCases/Loopa/LoopaSaleService.cs`, `Infrastructure/SuiteCrm/SuiteCrmSalesGateway.cs` | Venta, ítems, ingreso, idempotencia y compensación |
+| Ventas | `Core/UseCases/Loopa/LoopaSaleService.cs`, `Core/UseCases/Loopa/LoopaSaleRegistrar.cs`, `Infrastructure/SuiteCrm/SuiteCrmSalesGateway.cs` | Venta, ítems, ingreso, idempotencia y compensación |
 | Cobro QR | `Infrastructure/Openpay/QrPaymentProviders.cs` | Interfaz de Openpay; simulador EMVCo para desarrollo; formato del webhook |
 | Confirmación de pago | `Core/UseCases/Loopa/LoopaPaymentServices.cs` | Webhook → bandeja → cola → consulta a la pasarela → venta pagada |
 | Tesorería | `Infrastructure/SuiteCrm/SuiteCrmTreasuryGateway.cs` | Movimientos de LP_Pagos del comercio |
 | Facturación | `Core/UseCases/Loopa/LoopaInvoiceService.cs`, `Infrastructure/SuiteCrm/SuiteCrmInvoiceGateway.cs` | Adquiriente, numeración y emisión DIAN |
 | Proveedor DIAN | `Infrastructure/Invoicing/InvoicingProviders.cs` | Interfaz del proveedor tecnológico; simulador para desarrollo |
+| Sincronización offline | `Core/UseCases/Loopa/LoopaOfflineSyncService.cs` | Ventas sin conexión por lote, conflictos y conciliación |
 
 Reglas del cliente:
 
@@ -386,3 +387,54 @@ Scope `facturacion:emitir` (cajero, contador y administrador). Cuerpo con los da
 - **Campos de `Contacts`:** no aparecen en el contrato `digito_verificacion_c`, `regimen_tributario_c` ni `account_id_c`; se usan los mismos nombres que en Accounts. El nombre o la razón social se guarda en `last_name`.
 - **Totales de la factura:** se toman de la venta como en el ejemplo del contrato, donde el total incluye la propina. Confirmar con el proveedor y el contador si la propina debe ir fuera del total facturado.
 - **Claves de lista no confirmadas:** `Pendiente_Envio`, `Procesando`, `Rechazada_DIAN`, `Nota_Credito_Aplicada`, `No_Responsable_de_IVA`, `Regimen_Simple_RST`, `Gran_Contribuyente`. Las notas crédito no se emiten por el gateway.
+
+## 12. Sincronización offline (`POST /api/v1/sync/offline-batch`)
+
+Permiso `sync:offline` (cajero y administrador). Al recuperar la conexión, la app envía las ventas que hizo sin conexión (§5.4 paso 7). Montos en centavos y precios del paquete offline que usó el dispositivo:
+
+```json
+{ "ventas": [
+  { "uuidOffline": "3f1c2b4a-5d6e-4f70-8a9b-0c1d2e3f4a5b", "fechaCreacionDispositivo": "2026-12-01T09:30:00-05:00",
+    "tipoPago": "nequi", "qrBloqueado": true, "comprobanteUrl": "https://…",
+    "items": [ { "productoId": "…", "descripcion": "Café Huila 300g", "cantidad": 2, "precioUnitarioMinor": 1750000, "porcentajeIva": 19 } ],
+    "descuentoMinor": 0, "propinaMinor": 0, "montoCobradoMinor": 4165000 } ] }
+```
+
+- **Lote:** hasta `Loopa:Sync:MaxBatchSize` ventas (25 por defecto); se registran una por una en la misma petición.
+- **Cada venta:**
+  - `uuidOffline` (UUIDv4) es la clave de idempotencia: se guarda en `uuid_offline_c` y usa la misma reserva y compensación que las ventas en línea.
+  - Lleva `items` (con precio e IVA del paquete offline) o `montoMinor` (cobro rápido).
+  - `tipoPago`: `efectivo | nequi | daviplata | transferencia`. El QR de Openpay requiere conexión y no se acepta.
+  - Comprobante solo como URL https; la subida de fotos sigue pendiente.
+- **Registro en SuiteCRM:**
+  - `LP_Ventas` en `Pagado`, `origen_registro_c = Offline_Contingencia`, `fecha_venta_c` y `fecha_creacion_dispositivo_c` con la hora del dispositivo (UTC) y `qr_offline_bloqueado_c`.
+  - Sus ítems y su Ingreso en `LP_Pagos` por el **monto cobrado**. La conciliación queda `Confirmado` en efectivo y `Pendiente` en QR local (nadie verificó el pago con la entidad).
+  - Inventario descontado si `control_inventario_c`; puede quedar negativo si se vendió de más sin conexión.
+- **Conflictos:** la venta se registra igual, con `estado_sincronizacion_c = Conflicto_Revision`, y los motivos van en la respuesta y en `observaciones_c` del Ingreso:
+
+  | Motivo | Cuándo |
+  |---|---|
+  | `price_changed` | El precio o el IVA del dispositivo no es el del catálogo actual |
+  | `product_unavailable` | El producto no existe, no es del comercio o está inactivo (la línea no se vincula) |
+  | `amount_mismatch` | El monto cobrado no es el total calculado |
+  | `offline_limit_exceeded` | El cobro supera `limite_monto_offline_c` |
+  | `offline_disabled` / `qr_method_disabled` | El modo offline o el medio QR no están habilitados |
+  | `discounts_disabled` / `tips_disabled` | Descuento o propina no habilitados |
+  | `device_date_future` / `device_date_too_old` | Fecha del dispositivo más de 5 min en el futuro o de más de 30 días |
+
+- **Respuesta `200`:** un resultado por venta, en el mismo orden (`indice`), y los totales por estado:
+
+  | Estado | Significado | Qué hace la app |
+  |---|---|---|
+  | `sincronizada` | Registrada sin problemas | La quita de la cola |
+  | `conflicto` | Registrada en `Conflicto_Revision` | La quita de la cola |
+  | `duplicada` | Ya estaba registrada (devuelve su id) | La quita de la cola |
+  | `rechazada` | Datos inválidos (`invalid_sale` y `campo:…`), montos imposibles, `uuid_reused` o `sale_needs_review` | No la reenvía igual |
+  | `reintentar` | Falla del backend o la venta se está registrando en otra petición | La reenvía en el siguiente lote |
+
+  Una venta mal formada se rechaza sola, sin impedir las demás. Un lote vacío o de más de 25 ventas responde `400`.
+
+**Supuestos a confirmar:**
+- **Claves de lista:** `Offline_Contingencia` y `Conflicto_Revision` siguen la convención de `Online` y `Sincronizado`, que sí están en el contrato.
+- **Medios QR:** se reconocen por el prefijo de su clave en `qr_offline_medios_habilitados_c`: `nequi…`, `daviplata…`, y cualquier otro cuenta como banco para `transferencia`.
+- **Egresos sin conexión:** no se sincronizan en esta versión.
