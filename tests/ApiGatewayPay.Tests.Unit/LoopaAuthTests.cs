@@ -287,6 +287,7 @@ public class LoopaConfigurationTests
     [Theory]
     [InlineData("Auth:Loopa:SigningKeySecretName", "")]  // clave efímera
     [InlineData("Loopa:OfflineBundle:SigningKeySecretName", "")]  // las apps no podrían verificar el paquete
+    [InlineData("Loopa:Payments:Adapter", "Mock")]  // QR de cobro simulado
     [InlineData("Auth:Loopa:Issuer", "http://api.loopa.co")]
     [InlineData("Loopa:Adapter", "None")]
     public void Production_rejects_an_incomplete_loopa_issuer(string key, string value)

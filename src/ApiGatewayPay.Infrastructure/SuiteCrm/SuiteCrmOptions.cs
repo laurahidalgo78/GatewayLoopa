@@ -10,6 +10,14 @@ public sealed class LoopaOptions
     public string Adapter { get; set; } = "None";
     public SuiteCrmOptions SuiteCrm { get; set; } = new();
     public LoopaPublicProfileOptions PublicProfile { get; set; } = new();
+    public LoopaPaymentsOptions Payments { get; set; } = new();
+}
+
+/// <summary>Pasarela de cobro QR Bre-B (Openpay).</summary>
+public sealed class LoopaPaymentsOptions
+{
+    /// <summary>None (sin cobro QR) | Mock (simulador, solo desarrollo). El adaptador real de Openpay llegará con su contrato.</summary>
+    public string Adapter { get; set; } = "None";
 }
 
 /// <summary>Micrositio público (GET /api/public/v1/perfil/{slug}).</summary>

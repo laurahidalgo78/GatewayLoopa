@@ -1,6 +1,9 @@
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using ApiGatewayPay.Core.Common;
 using ApiGatewayPay.Core.Domain.Beneficiaries;
+using ApiGatewayPay.Core.Domain.Loopa;
 using ApiGatewayPay.Core.Domain.Payments;
 using ApiGatewayPay.Core.Ports.Loopa;
 using ApiGatewayPay.Core.Ports.Persistence;
@@ -194,4 +197,66 @@ public sealed class EfLoopaSessionStore(AppDbContext db, TimeProvider time) : IL
         var now = time.GetUtcNow().UtcDateTime;
         return db.LoopaSessions.Where(x => x.Id == sessionId && x.RevokedAt == null && x.ExpiresAt > now);
     }
+}
+
+public sealed class EfLoopaSaleRequestStore(AppDbContext db, TimeProvider time) : ILoopaSaleRequestStore
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
+
+    public async Task<SaleRequestRecord?> TryBeginAsync(string commerceId, string idempotencyKey, string requestHash, CancellationToken ct)
+    {
+        var now = time.GetUtcNow().UtcDateTime;
+        db.LoopaSaleRequests.Add(new LoopaSaleRequestEntity
+        {
+            CommerceId = commerceId, IdempotencyKey = idempotencyKey, RequestHash = requestHash,
+            Status = nameof(SaleRequestStatus.Processing), StartedAt = now, UpdatedAt = now,
+        });
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            return null;
+        }
+        catch (DbUpdateException ex) when (EfUnitOfWork.IsUniqueViolation(ex))
+        {
+            // Otra petición (o un intento anterior) ya tiene la clave: el índice único decide quién registra la venta.
+            db.ChangeTracker.Clear();
+            var e = await Request(commerceId, idempotencyKey).AsNoTracking().FirstAsync(ct);
+            return new SaleRequestRecord(e.RequestHash, Enum.Parse<SaleRequestStatus>(e.Status), e.SaleId,
+                e.ResultJson is null ? null : JsonSerializer.Deserialize<SaleResult>(e.ResultJson, Json), e.StartedAt);
+        }
+    }
+
+    public async Task<bool> TryTakeOverAsync(string commerceId, string idempotencyKey, DateTime startedBefore, CancellationToken ct)
+    {
+        var now = time.GetUtcNow().UtcDateTime;
+        return await Request(commerceId, idempotencyKey)
+            .Where(x => x.Status == nameof(SaleRequestStatus.Processing) && x.StartedAt < startedBefore)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.StartedAt, now).SetProperty(x => x.UpdatedAt, now), ct) == 1;
+    }
+
+    public Task CompleteAsync(string commerceId, string idempotencyKey, SaleResult result, CancellationToken ct)
+    {
+        var json = JsonSerializer.Serialize(result, Json);
+        var now = time.GetUtcNow().UtcDateTime;
+        return Request(commerceId, idempotencyKey).ExecuteUpdateAsync(s => s
+            .SetProperty(x => x.Status, nameof(SaleRequestStatus.Completed))
+            .SetProperty(x => x.SaleId, result.SaleId)
+            .SetProperty(x => x.ResultJson, json)
+            .SetProperty(x => x.UpdatedAt, now), ct);
+    }
+
+    public Task ReleaseAsync(string commerceId, string idempotencyKey, CancellationToken ct) =>
+        Request(commerceId, idempotencyKey).Where(x => x.Status != nameof(SaleRequestStatus.Completed)).ExecuteDeleteAsync(ct);
+
+    public Task MarkForReviewAsync(string commerceId, string idempotencyKey, string? saleId, CancellationToken ct)
+    {
+        var now = time.GetUtcNow().UtcDateTime;
+        return Request(commerceId, idempotencyKey).ExecuteUpdateAsync(s => s
+            .SetProperty(x => x.Status, nameof(SaleRequestStatus.NeedsReview))
+            .SetProperty(x => x.SaleId, saleId)
+            .SetProperty(x => x.UpdatedAt, now), ct);
+    }
+
+    private IQueryable<LoopaSaleRequestEntity> Request(string commerceId, string idempotencyKey) =>
+        db.LoopaSaleRequests.Where(x => x.CommerceId == commerceId && x.IdempotencyKey == idempotencyKey);
 }

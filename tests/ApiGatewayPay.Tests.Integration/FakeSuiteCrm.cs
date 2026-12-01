@@ -33,11 +33,27 @@ public sealed class FakeSuiteCrm
     };
 
     private readonly ConcurrentQueue<SuiteCrmCall> _calls = new();
+    private readonly ConcurrentDictionary<string, JsonObject> _records = new();
+    private readonly ConcurrentDictionary<string, bool> _failingCreates = new();
     private int _tokenRequests;
+    private int _ids;
 
     public int TokenRequests => Volatile.Read(ref _tokenRequests);
 
     public IReadOnlyList<SuiteCrmCall> Calls => [.. _calls];
+
+    /// <summary>Registros creados o editados por el gateway, por módulo (incluye los atributos acumulados de cada PATCH).</summary>
+    public IReadOnlyList<JsonObject> Records(string type) =>
+        [.. _records.Where(r => r.Key.StartsWith(type + "/", StringComparison.Ordinal)).Select(r => r.Value)];
+
+    public JsonObject? Record(string type, string id) => _records.TryGetValue($"{type}/{id}", out var record) ? record : null;
+
+    /// <summary>Hace fallar (503) las altas de un módulo, para probar la compensación.</summary>
+    public void FailCreatesOf(string type, bool fail)
+    {
+        if (fail) _failingCreates[type] = true;
+        else _failingCreates.TryRemove(type, out _);
+    }
 
     public static string UserToken(string userId) =>
         "eyJhbGciOiJSUzI1NiJ9." + Base64Url.Encode(Encoding.UTF8.GetBytes($$"""{"sub":"{{userId}}"}""")) + ".firma";
@@ -71,11 +87,23 @@ public sealed class FakeSuiteCrm
             ("GET", "/Api/V8/module/AOS_Products") => Data($"[{Cafe},{ForeignProduct},{InactiveProduct}]"),
             ("GET", "/Api/V8/module/AOS_Products/prod-cafe") => Data(Cafe),
             ("GET", "/Api/V8/module/AOS_Products/prod-ajeno") => Data(ForeignProduct),
-            ("POST", "/Api/V8/module") => Write(HttpStatusCode.Created, body!, CreatedId),
-            ("PATCH", "/Api/V8/module") => Write(HttpStatusCode.OK, body!, null),
+            ("GET", "/Api/V8/module/LP_LP_Ventas") => Data(SalesWithKey(query["filter[uuid_offline_c][value]"])),
+            ("GET", "/Api/V8/module/LP_LP_Ventas/venta-ajena") => Data(ForeignSale),
+            ("GET", var p) when p.StartsWith("/Api/V8/module/LP_LP_Ventas/", StringComparison.Ordinal) =>
+                Record("LP_LP_Ventas", p[(p.LastIndexOf('/') + 1)..]) is { } sale ? Data(sale.ToJsonString()) : new HttpResponseMessage(HttpStatusCode.NotFound),
+            ("POST", var p) when p.Contains("/relationships/", StringComparison.Ordinal) => Json(HttpStatusCode.OK, """{"meta":{"message":"ok"}}""", VndApi),
+            ("POST", "/Api/V8/module") => Create(body!),
+            ("PATCH", "/Api/V8/module") => Update(body!),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         };
     }
+
+    private string SalesWithKey(string? key) => "[" + string.Join(',', Records("LP_LP_Ventas")
+        .Where(s => key is not null && s["attributes"]?["uuid_offline_c"]?.GetValue<string>() == key)
+        .Select(s => s.ToJsonString())) + "]";
+
+    private const string ForeignSale =
+        """{"type":"LP_LP_Ventas","id":"venta-ajena","attributes":{"name":"VTA-AJENA","account_id_c":"otro-comercio","estado_pago_c":"Pagado"}}""";
 
     private static HttpResponseMessage Identity(string path)
     {
@@ -142,12 +170,29 @@ public sealed class FakeSuiteCrm
         };
     }
 
-    /// <summary>Alta (POST) o edición (PATCH): devuelve el recurso recibido, con id nuevo si es un alta.</summary>
-    private static HttpResponseMessage Write(HttpStatusCode status, string body, string? newId)
+    /// <summary>Alta: guarda el recurso con un id nuevo (los productos usan <see cref="CreatedId"/>) y lo devuelve.</summary>
+    private HttpResponseMessage Create(string body)
     {
         var data = JsonNode.Parse(body)!["data"]!.AsObject();
-        if (newId is not null) data["id"] = newId;
-        return Json(status, new JsonObject { ["data"] = data.DeepClone() }.ToJsonString(), VndApi);
+        var type = data["type"]!.GetValue<string>();
+        if (_failingCreates.ContainsKey(type)) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        var id = type == "AOS_Products" ? CreatedId : $"{type.ToLowerInvariant()}-{Interlocked.Increment(ref _ids)}";
+        data["id"] = id;
+        _records[$"{type}/{id}"] = (JsonObject)data.DeepClone();
+        return Json(HttpStatusCode.Created, new JsonObject { ["data"] = data.DeepClone() }.ToJsonString(), VndApi);
+    }
+
+    /// <summary>Edición: acumula los atributos recibidos sobre el registro guardado y devuelve el resultado.</summary>
+    private HttpResponseMessage Update(string body)
+    {
+        var data = JsonNode.Parse(body)!["data"]!.AsObject();
+        var (type, id) = (data["type"]!.GetValue<string>(), data["id"]!.GetValue<string>());
+        var stored = _records.GetOrAdd($"{type}/{id}", _ => new JsonObject { ["type"] = type, ["id"] = id, ["attributes"] = new JsonObject() });
+        lock (stored)
+        {
+            foreach (var (name, value) in data["attributes"]!.AsObject()) stored["attributes"]![name] = value?.DeepClone();
+            return Json(HttpStatusCode.OK, new JsonObject { ["data"] = stored.DeepClone() }.ToJsonString(), VndApi);
+        }
     }
 
     private static HttpResponseMessage Token(JsonElement body)

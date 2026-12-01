@@ -149,3 +149,18 @@ public sealed class LoopaSessionEntity
     public DateTime ExpiresAt { get; set; }
     public DateTime? RevokedAt { get; set; }
 }
+
+/// <summary>Reserva de Idempotency-Key de una venta de Loopa: una sola venta por (comercio, clave).</summary>
+public sealed class LoopaSaleRequestEntity
+{
+    public string CommerceId { get; set; } = default!;
+    public string IdempotencyKey { get; set; } = default!;
+    public string RequestHash { get; set; } = default!;
+    /// <summary>Processing | Completed | NeedsReview</summary>
+    public string Status { get; set; } = default!;
+    public string? SaleId { get; set; }
+    /// <summary>Resultado (JSON) para responder igual a un reintento.</summary>
+    public string? ResultJson { get; set; }
+    public DateTime StartedAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
+}

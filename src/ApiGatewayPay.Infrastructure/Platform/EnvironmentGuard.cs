@@ -63,6 +63,7 @@ public static class EnvironmentGuard
                 CheckUrl(errors, "Loopa:SuiteCrm:BaseUrl", loopa.SuiteCrm.BaseUrl, sandboxMarkers);
                 CheckHttp(errors, "Loopa:SuiteCrm:Http", loopa.SuiteCrm.Http);
             }
+            Require(errors, loopa.Payments.Adapter != "Mock", "Loopa:Payments:Adapter no puede ser Mock en producción (QR de cobro simulado).");
 
             foreach (var s in c.GetSection(ExternalServiceDiscovery.Section).GetChildren())
             {

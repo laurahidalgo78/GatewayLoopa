@@ -20,6 +20,7 @@ using ApiGatewayPay.Infrastructure.Crypto;
 using ApiGatewayPay.Infrastructure.External;
 using ApiGatewayPay.Infrastructure.Http;
 using ApiGatewayPay.Infrastructure.Messaging;
+using ApiGatewayPay.Infrastructure.Openpay;
 using ApiGatewayPay.Infrastructure.Persistence;
 using ApiGatewayPay.Infrastructure.Platform;
 using ApiGatewayPay.Infrastructure.Reconciliation;
@@ -56,6 +57,7 @@ public static class InfrastructureServiceCollectionExtensions
         services.Configure<ReconciliationOptions>(config.GetSection(ReconciliationOptions.Section));
         services.Configure<LoopaOptions>(config.GetSection(LoopaOptions.Section));
         services.Configure<LoopaAccessOptions>(config.GetSection(LoopaAccessOptions.Section));
+        services.Configure<LoopaSaleOptions>(config.GetSection(LoopaSaleOptions.Section));
         services.AddMemoryCache();
 
         AddSecrets(services, config);
@@ -201,6 +203,14 @@ public static class InfrastructureServiceCollectionExtensions
                 services.AddScoped<ILoopaCatalogGateway, SuiteCrmCatalogGateway>();
                 services.AddScoped<ILoopaProductGateway, SuiteCrmProductGateway>();
                 services.AddSingleton<ILoopaPublicProfileGateway, SuiteCrmPublicProfileGateway>();
+                services.AddScoped<ILoopaSalesGateway, SuiteCrmSalesGateway>();
+                services.AddScoped<ILoopaSaleRequestStore, EfLoopaSaleRequestStore>();
+                _ = options.Payments.Adapter switch
+                {
+                    "None" => services.AddSingleton<ILoopaQrPaymentProvider, UnavailableQrPaymentProvider>(),
+                    "Mock" => services.AddSingleton<ILoopaQrPaymentProvider, SimulatedQrPaymentProvider>(),
+                    _ => throw new InvalidOperationException($"Loopa:Payments:Adapter desconocido: {options.Payments.Adapter}"),
+                };
                 services.AddHealthChecks().AddCheck<SuiteCrmHealthCheck>("suitecrm", tags: ["ready"]);
                 break;
             default:

@@ -130,6 +130,7 @@ if (auth.Mode is "Local" or "Loopa")
         builder.Services.AddScoped<LoopaCommerceService>();
         builder.Services.AddScoped<LoopaProductService>();
         builder.Services.AddScoped<LoopaPublicProfileService>();
+        builder.Services.AddScoped<LoopaSaleService>();
         builder.Services.Configure<LoopaOfflineBundleOptions>(config.GetSection(LoopaOfflineBundleOptions.Section));
         builder.Services.AddSingleton<OfflineBundleSigningKey>();
         builder.Services.AddSingleton<OfflineBundleSealer>();
@@ -294,6 +295,7 @@ if (auth.Mode == "Loopa")
     app.MapLoopaAuthEndpoints();
     app.MapLoopaCommerceEndpoints();
     app.MapLoopaCatalogEndpoints();
+    app.MapLoopaSaleEndpoints();
 }
 if (openApiEnabled) app.MapOpenApi("/openapi/{documentName}.json").AllowAnonymous();
 

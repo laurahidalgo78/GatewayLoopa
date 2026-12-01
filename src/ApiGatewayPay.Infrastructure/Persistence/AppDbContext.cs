@@ -19,6 +19,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<RefreshTokenEntity> RefreshTokens => Set<RefreshTokenEntity>();
     public DbSet<ReconciliationRunEntity> ReconciliationRuns => Set<ReconciliationRunEntity>();
     public DbSet<LoopaSessionEntity> LoopaSessions => Set<LoopaSessionEntity>();
+    public DbSet<LoopaSaleRequestEntity> LoopaSaleRequests => Set<LoopaSaleRequestEntity>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder b)
     {
@@ -166,6 +167,18 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.Property(x => x.BackendCredential).HasMaxLength(16384);
             e.Property(x => x.CredentialVersion).IsConcurrencyToken();
             e.HasIndex(x => x.UserId);
+        });
+
+        m.Entity<LoopaSaleRequestEntity>(e =>
+        {
+            e.ToTable("loopa_sale_requests");
+            e.HasKey(x => new { x.CommerceId, x.IdempotencyKey }); // una sola venta por (comercio, Idempotency-Key)
+            e.Property(x => x.CommerceId).HasMaxLength(64);
+            e.Property(x => x.IdempotencyKey).HasMaxLength(64);
+            e.Property(x => x.RequestHash).HasMaxLength(64);
+            e.Property(x => x.Status).HasMaxLength(16);
+            e.Property(x => x.SaleId).HasMaxLength(64);
+            e.Property(x => x.ResultJson).HasMaxLength(16384);
         });
     }
 

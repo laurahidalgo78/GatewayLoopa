@@ -21,6 +21,8 @@ La API Gateway consume **SuiteCRM API V8** (JSON:API + OAuth2) como núcleo de d
 | Paquete offline | `Api/Security/OfflineBundleSealer.cs` | JWS ES256 dentro de un JWE ECDH-ES + A256GCM para el dispositivo |
 | Productos | `Infrastructure/SuiteCrm/SuiteCrmProductGateway.cs`, `SuiteCrmProducts.cs` | Catálogo filtrado y asignado al comercio del token |
 | Micrositio | `Infrastructure/SuiteCrm/SuiteCrmPublicProfileGateway.cs` | Perfil público con lista blanca de campos, URLs https y caché |
+| Ventas | `Core/UseCases/Loopa/LoopaSaleService.cs`, `Infrastructure/SuiteCrm/SuiteCrmSalesGateway.cs` | Venta, ítems, ingreso, idempotencia y compensación |
+| Cobro QR | `Infrastructure/Openpay/QrPaymentProviders.cs` | Interfaz de Openpay; simulador EMVCo para desarrollo |
 
 Reglas del cliente:
 
@@ -238,3 +240,58 @@ Datos del micrositio `loopa.co/t/{slug}`. La respuesta se arma con:
 - **Caché:** los perfiles publicados se guardan en memoria `Loopa:PublicProfile:CacheSeconds` (60 s); los slugs inexistentes no se guardan.
 - **Horarios:** el documento los menciona (§3.1), pero no define el campo. Quedan pendientes.
 - **CORS:** el dominio del micrositio debe estar en `Cors:AllowedOrigins`.
+
+## 9. Ventas (`POST /api/v1/ventas`, `GET /api/v1/ventas/{id}/estado`)
+
+### Registrar una venta (scope `ventas:write`, cabecera `Idempotency-Key` obligatoria)
+
+```json
+{ "tipoPago": "efectivo", "items": [{ "productoId": "…", "cantidad": 2 }], "propinaMinor": 350000, "efectivoRecibidoMinor": 5000000 }
+{ "tipoPago": "qr_breb", "montoMinor": 2000000 }
+```
+
+- **`tipoPago`:** `qr_breb | nequi | daviplata | efectivo | transferencia`. Tarjeta y Mixto aún no se registran por el gateway.
+- **Venta con catálogo o cobro rápido:** se envían `items` (con catálogo) **o** `montoMinor` (datáfono de monto directo, sin IVA), uno de los dos.
+- **Precios:** el precio, el IVA y el nombre salen del catálogo del comercio, nunca del cliente.
+- **Totales:** como en el contrato, Total = Subtotal - Descuento + Impuestos + Propina. Los precios no incluyen IVA, el descuento reduce la base gravable de cada línea en proporción y se redondea al centavo.
+- **Otros campos:**
+  - `efectivoRecibidoMinor`: solo en efectivo; la respuesta trae `cambioMinor`.
+  - `comprobanteUrl`: https, solo en Nequi, Daviplata o transferencia.
+- **Reglas del documento técnico:**
+  - Propinas y descuentos solo si la parametrización los habilita.
+  - QR Bre-B solo con Openpay habilitado y hasta el tope de 1.000 UVB por operación (`Loopa:Sales:BrebMaxAmountMinor`).
+  - Con control de inventario, no se vende más stock del disponible.
+
+**Qué se registra en SuiteCRM** (con el token del usuario):
+
+| Venta | LP_Ventas | LP_VentaItems | LP_Pagos | Inventario |
+|---|---|---|---|---|
+| Manual (Nequi, Daviplata, efectivo, transferencia) | `Pagado` | Un ítem por línea, vinculado | Ingreso `Confirmado`, vinculado | Se descuenta |
+| QR Bre-B | `Pendiente` + `openpay_charge_id_c`, `qr_breb_payload_c`, `qr_expiracion_c` | Un ítem por línea, vinculado | Lo crea el webhook de pago (siguiente fase) | Al pagarse |
+
+**Idempotencia y fallos:**
+- **Clave:** la `Idempotency-Key` (se recomienda un UUID del dispositivo) se guarda en `uuid_offline_c`. Una tabla local (`loopa_sale_requests`, script `db/sqlserver/004`) garantiza una sola venta por clave.
+- **Reintentos:** la misma clave con el mismo contenido repite la respuesta (`Idempotent-Replayed: true`). Con otro contenido responde `422 idempotency_key_reused`, y mientras la primera petición sigue en curso, `409 sale_in_progress`.
+- **Compensación:** SuiteCRM no tiene transacciones. Si un paso falla, la venta se **anula** (no se borra), se cancela la orden de cobro si existía y la clave se libera: `503 sale_not_registered`, y el cliente reintenta con la misma clave.
+- **Revisión:** si la compensación también falla, la clave queda en revisión (`409 sale_needs_review`) y se emite la alerta `loopa_sale_needs_review`.
+- **Desconexión:** una vez empiezan las escrituras, una desconexión del cliente no las interrumpe.
+- **Inventario:** es un contador de apoyo. Si falla su descuento, la venta pagada sigue siendo válida y queda una advertencia en el log. Dos ventas simultáneas del mismo producto pueden pisarse el descuento, porque SuiteCRM no tiene incremento atómico.
+
+### Estado de pago (scope `ventas:read`)
+
+`GET /api/v1/ventas/{id}/estado` → `pendiente | pagado | fallido | expirado | anulado`, con el QR mientras está pendiente.
+- Un QR vencido sin pago se informa como `expirado`.
+- Una venta de otro comercio responde 404.
+
+### Cobro QR Bre-B (Openpay)
+
+- **Adaptador (`Loopa:Payments:Adapter`):**
+  - `None` (por defecto): los cobros QR responden `422 qr_payments_unavailable`; las ventas manuales siguen funcionando.
+  - `Mock` (solo desarrollo; prohibido en producción): simulador que genera un QR EMVCo dinámico válido (monto bloqueado, referencia, CRC16). Su GUI `CO.LOOPA.SIMULADO` impide que una app bancaria lo tome como real.
+- **Adaptador real de Openpay:** se conecta cuando haya contrato. Debe crear el cargo con la referencia de la venta y la llave Bre-B del comercio, y cancelar el cargo en la compensación.
+
+### Pendientes y supuestos a confirmar
+
+- **Claves de lista:** las no confirmadas por el contrato son `Nequi`, `Daviplata`, `Efectivo`, `Transferencia_Bancaria`, `Fallido`, `Expirado` y `Anulado`.
+- **Código de venta:** es `VTA-<fecha>-<8 hex>`, derivado de la clave. Un consecutivo `VTA-2026-000145` requiere un generador en SuiteCRM (logic hook).
+- **Reglas fiscales:** confirmar con facturación electrónica el cálculo del IVA con descuento y el redondeo.

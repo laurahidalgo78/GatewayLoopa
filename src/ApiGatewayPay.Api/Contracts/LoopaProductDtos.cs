@@ -29,7 +29,8 @@ public sealed record ProductoRequest
     [Required, RegularExpression("^(bien|servicio)$")] public string Tipo { get; init; } = default!;
     [Required, Range(0, 99_999_999_999_999)] public long? PrecioMinor { get; init; }
     [Range(0, 99_999_999_999_999)] public long? CostoMinor { get; init; }
-    [Required, Range(typeof(decimal), "0", "100")] public decimal? PorcentajeIva { get; init; }
+    [Required, Range(typeof(decimal), "0", "100", ParseLimitsInInvariantCulture = true, ConvertValueInInvariantCulture = true)]
+    public decimal? PorcentajeIva { get; init; }
     [Range(0, 999_999_999)] public long? Stock { get; init; }
     public bool ControlaStock { get; init; }
     public bool Activo { get; init; } = true;
