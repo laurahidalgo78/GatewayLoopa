@@ -173,6 +173,20 @@ public sealed class SuiteCrmSalesGateway(SuiteCrmClientFactory clients, ILoopaSe
             r.GetMinorUnits("valor_total_c"), qr, r.GetDateTime("date_modified"));
     }
 
+    public async Task<SaleDetails?> GetDetailsAsync(LoopaContext context, string saleId, CancellationToken ct)
+    {
+        var r = await Client(context).GetAsync(LoopaModule.Ventas, saleId, ct);
+        if (r is null || r.GetString(CommerceField) != context.CommerceId) return null;
+        var status = SuiteCrmSaleKeys.ReadStatus(r.GetKey("estado_pago_c"))
+            ?? throw new SuiteCrmContractException($"{r.Type}.estado_pago_c: estado desconocido.");
+        var totals = new SaleTotals(r.GetMinorUnits("subtotal_c") ?? 0, r.GetMinorUnits("descuento_c") ?? 0, r.GetMinorUnits("impuestos_c") ?? 0,
+            r.GetMinorUnits("propina_c") ?? 0, r.GetMinorUnits("valor_total_c") ?? 0);
+        return new SaleDetails(r.Id, r.GetString("name") ?? "", status, r.GetBool("facturada_electronicamente_c") ?? false, totals);
+    }
+
+    public Task MarkInvoicedAsync(LoopaContext context, string saleId, CancellationToken ct) =>
+        Client(context).UpdateAsync(LoopaModule.Ventas, saleId, new Dictionary<string, object?> { ["facturada_electronicamente_c"] = true }, ct);
+
     private ISuiteCrmClient Client(LoopaContext context) => clients.For(context, sessions);
 
     private static decimal Pesos(long minor) => minor / 100m;

@@ -96,10 +96,19 @@ public sealed class FakeSuiteCrm
             ("GET", var p) when p.StartsWith("/Api/V8/module/LP_LP_Ventas/", StringComparison.Ordinal) =>
                 Record("LP_LP_Ventas", p[(p.LastIndexOf('/') + 1)..]) is { } sale ? Data(sale.ToJsonString()) : new HttpResponseMessage(HttpStatusCode.NotFound),
             ("POST", var p) when p.Contains("/relationships/", StringComparison.Ordinal) => Json(HttpStatusCode.OK, """{"meta":{"message":"ok"}}""", VndApi),
+            ("GET", "/Api/V8/module/Contacts") => Data(Filtered("Contacts", query)),
             ("POST", "/Api/V8/module") => Create(body!),
             ("PATCH", "/Api/V8/module") => Update(body!),
+            ("GET", var p) when StoredRecord(p) is { } stored => Data(stored),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         };
+    }
+
+    /// <summary>GET /Api/V8/module/{módulo}/{id} de un registro creado o editado por el gateway.</summary>
+    private string? StoredRecord(string path)
+    {
+        var parts = path.Split('/'); // "", Api, V8, module, {módulo}, {id}
+        return parts.Length == 6 ? Record(parts[4], parts[5])?.ToJsonString() : null;
     }
 
     /// <summary>Registros guardados que cumplen los filtros de igualdad (sintaxis del contrato), más los extra que se pasen.</summary>

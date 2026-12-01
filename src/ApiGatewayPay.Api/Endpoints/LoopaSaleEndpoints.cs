@@ -18,6 +18,23 @@ public static class LoopaSaleEndpoints
         ventas.MapGet("/{id}/estado", GetState)
             .RequireAuthorization(Policies.Scope(Scopes.VentasRead))
             .WithSummary("Estado de pago de una venta (polling de respaldo de la confirmación)");
+        ventas.MapPost("/{id}/facturar-electronica", Invoice)
+            .RequireAuthorization(Policies.Scope(Scopes.FacturacionEmitir)).RequireRateLimiting("money")
+            .WithSummary("Emite la factura electrónica DIAN de una venta pagada y devuelve CUFE y PDF");
+    }
+
+    private static async Task<IResult> Invoice(string id, FacturaRequest body, HttpContext http, LoopaInvoiceService service, CancellationToken ct)
+    {
+        var (invoice, replayed) = await service.IssueAsync(http.GetLoopaContext(), id, body.ToCustomer(), ct);
+        if (replayed)
+        {
+            http.Response.Headers["Idempotent-Replayed"] = "true";
+            return TypedResults.Ok(FacturaResponse.From(invoice));
+        }
+        // Procesando: el proveedor aún no responde; la app puede reintentar la misma petición (mismo número).
+        return invoice.Status == Core.Domain.Loopa.InvoiceStatus.Processing
+            ? TypedResults.Accepted((string?)null, FacturaResponse.From(invoice))
+            : TypedResults.Created((string?)null, FacturaResponse.From(invoice));
     }
 
     private static async Task<IResult> Create(VentaRequest body, [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,

@@ -155,6 +155,8 @@ public class LoopaPaymentConfirmationTests
         public Task AddLinesAsync(LoopaContext context, string saleId, SaleDraft draft, CancellationToken ct) => throw new NotSupportedException();
         public Task AttachQrChargeAsync(LoopaContext context, string saleId, QrCharge charge, CancellationToken ct) => throw new NotSupportedException();
         public Task VoidAsync(LoopaContext context, string saleId, CancellationToken ct) => throw new NotSupportedException();
+        public Task<SaleDetails?> GetDetailsAsync(LoopaContext context, string saleId, CancellationToken ct) => throw new NotSupportedException();
+        public Task MarkInvoicedAsync(LoopaContext context, string saleId, CancellationToken ct) => throw new NotSupportedException();
 
         private Task Step(LoopaContext context, string name)
         {

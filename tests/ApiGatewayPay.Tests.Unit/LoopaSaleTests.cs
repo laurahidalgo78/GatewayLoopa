@@ -290,6 +290,8 @@ public class LoopaSaleServiceTests
         public Task MarkPaidAsync(LoopaContext context, string saleId, CancellationToken ct) => Step("paid");
         public Task<IReadOnlyList<SaleLine>> GetLinesAsync(LoopaContext context, string saleId, CancellationToken ct) => Task.FromResult<IReadOnlyList<SaleLine>>([]);
         public Task<SaleReference?> FindByChargeAsync(string chargeId, CancellationToken ct) => Task.FromResult<SaleReference?>(null);
+        public Task<SaleDetails?> GetDetailsAsync(LoopaContext context, string saleId, CancellationToken ct) => throw new NotSupportedException();
+        public Task MarkInvoicedAsync(LoopaContext context, string saleId, CancellationToken ct) => throw new NotSupportedException();
         public Task AttachQrChargeAsync(LoopaContext context, string saleId, QrCharge charge, CancellationToken ct) => Step("qr");
         public Task DecrementStockAsync(LoopaContext context, IReadOnlyList<SaleLine> lines, CancellationToken ct) => Step("stock");
         public Task<SaleState?> GetStateAsync(LoopaContext context, string saleId, CancellationToken ct) => Task.FromResult(State);

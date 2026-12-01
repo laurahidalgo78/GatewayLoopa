@@ -25,6 +25,8 @@ La API Gateway consume **SuiteCRM API V8** (JSON:API + OAuth2) como núcleo de d
 | Cobro QR | `Infrastructure/Openpay/QrPaymentProviders.cs` | Interfaz de Openpay; simulador EMVCo para desarrollo; formato del webhook |
 | Confirmación de pago | `Core/UseCases/Loopa/LoopaPaymentServices.cs` | Webhook → bandeja → cola → consulta a la pasarela → venta pagada |
 | Tesorería | `Infrastructure/SuiteCrm/SuiteCrmTreasuryGateway.cs` | Movimientos de LP_Pagos del comercio |
+| Facturación | `Core/UseCases/Loopa/LoopaInvoiceService.cs`, `Infrastructure/SuiteCrm/SuiteCrmInvoiceGateway.cs` | Adquiriente, numeración y emisión DIAN |
+| Proveedor DIAN | `Infrastructure/Invoicing/InvoicingProviders.cs` | Interfaz del proveedor tecnológico; simulador para desarrollo |
 
 Reglas del cliente:
 
@@ -341,3 +343,46 @@ cola ─▶ venta por openpay_charge_id_c ─▶ CONSULTA a la pasarela (¿pagad
 - **Fechas:** no se admiten fechas futuras. `desde` se filtra en SuiteCRM y `hasta` en el gateway, porque la sintaxis de filtros admite un operador por campo.
 - **Aislamiento:** siempre filtrado por `account_id_c` del comercio. Un movimiento ajeno que devuelva SuiteCRM se descarta.
 - **Claves no confirmadas en el contrato:** `Egreso`, `Transferencia_Pasarela`, `Rechazado`.
+
+## 11. Facturación electrónica (`POST /api/v1/ventas/{id}/facturar-electronica`)
+
+Scope `facturacion:emitir` (cajero, contador y administrador). Cuerpo con los datos fiscales del adquiriente (§5.3):
+
+```json
+{ "tipoIdentificacion": "NIT", "numeroIdentificacion": "800197268", "digitoVerificacion": "4",
+  "nombre": "Comercializadora Ejemplo SAS", "correo": "facturas@ejemplo.co", "regimen": "responsable_iva", "telefono": "573001234567" }
+```
+
+- **Datos del adquiriente:**
+  - `tipoIdentificacion`: `NIT | CC | CE | PEP | PPT`.
+  - `regimen`: `no_responsable_iva | responsable_iva | regimen_simple | gran_contribuyente`.
+  - Identificación, correo y régimen son obligatorios (§4.2.5).
+  - Con NIT, el **dígito de verificación** se valida con el algoritmo de la DIAN.
+- **Precondiciones:**
+  - La venta debe ser del comercio y estar **pagada**.
+  - `fe_habilitada_c = 1`.
+  - Resolución completa (prefijo, número, rango y vigencia), **vigente** según la fecha de Colombia.
+  - Proveedor configurado.
+- **Flujo (§5.3):**
+  1. Adquiriente en `Contacts` del comercio: se busca por tipo y número de identificación y `account_id_c`; si existe se actualizan sus datos fiscales y si no, se crea.
+  2. `LP_FacturacionElectronica` en `Procesando`: `name` = `FE-<consecutivo>`, prefijo, consecutivo y totales de la venta, vinculada a la venta y al adquiriente.
+  3. Envío al proveedor tecnológico.
+  4. Si la DIAN acepta: `Aceptada_DIAN` con CUFE, XML, PDF, id de transacción y respuesta del proveedor. La venta queda `facturada_electronicamente_c = 1` y responde `201`.
+  5. Si rechaza: `Rechazada_DIAN` con sus mensajes y `422 invoice_rejected`. Si el proveedor no responde: `Pendiente_Envio` y `503 invoicing_unavailable`.
+- **Numeración:** tabla local `loopa_invoices` (script `db/sqlserver/005`).
+  - **Una factura por venta y un número por factura**, aun con peticiones simultáneas.
+  - Los números son consecutivos dentro del rango, por comercio y prefijo.
+  - Un **reintento** tras un rechazo o una caída reutiliza el mismo número y el mismo registro, sin huecos. El proveedor debe ser idempotente por número.
+  - Una venta ya facturada devuelve su factura (`200`, `Idempotent-Replayed: true`).
+  - Una emisión en curso responde `409 invoice_in_progress`; se puede retomar pasados 2 minutos.
+  - **Supuesto:** el gateway es el único emisor de esa resolución. Si se emitieron facturas por otro medio, hay que cargar la numeración en `loopa_invoices` antes de activar el gateway.
+- **Proveedor (`Loopa:Invoicing:Adapter`):**
+  - `None` (por defecto): `422 invoicing_unavailable`.
+  - `Mock` (solo desarrollo, prohibido en producción): acepta con un CUFE SHA-384 determinista por número y URL ficticias `.example`. Un adquiriente cuyo nombre contenga `RECHAZO` simula un rechazo.
+  - El adaptador real llegará con el contrato del proveedor (usa `fe_credenciales_api_c` con la cuenta de servicio).
+
+**Pendientes y supuestos a confirmar:**
+- **Envío al comprador:** el envío de la factura por correo y WhatsApp (§5.3, paso 4) no está implementado. Normalmente lo hace el proveedor tecnológico; con WhatsApp se requiere su contrato.
+- **Campos de `Contacts`:** no aparecen en el contrato `digito_verificacion_c`, `regimen_tributario_c` ni `account_id_c`; se usan los mismos nombres que en Accounts. El nombre o la razón social se guarda en `last_name`.
+- **Totales de la factura:** se toman de la venta como en el ejemplo del contrato, donde el total incluye la propina. Confirmar con el proveedor y el contador si la propina debe ir fuera del total facturado.
+- **Claves de lista no confirmadas:** `Pendiente_Envio`, `Procesando`, `Rechazada_DIAN`, `Nota_Credito_Aplicada`, `No_Responsable_de_IVA`, `Regimen_Simple_RST`, `Gran_Contribuyente`. Las notas crédito no se emiten por el gateway.

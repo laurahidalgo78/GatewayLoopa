@@ -136,6 +136,7 @@ if (auth.Mode is "Local" or "Loopa")
         builder.Services.AddScoped<LoopaPaymentConfirmationService>();
         builder.Services.AddScoped<IJobHandler, ProcessLoopaPaymentWebhookHandler>();
         builder.Services.AddScoped<LoopaTreasuryService>();
+        builder.Services.AddScoped<LoopaInvoiceService>();
         builder.Services.Configure<LoopaOfflineBundleOptions>(config.GetSection(LoopaOfflineBundleOptions.Section));
         builder.Services.AddSingleton<OfflineBundleSigningKey>();
         builder.Services.AddSingleton<OfflineBundleSealer>();

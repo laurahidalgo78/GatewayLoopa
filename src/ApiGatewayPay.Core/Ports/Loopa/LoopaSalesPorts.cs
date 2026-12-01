@@ -44,6 +44,12 @@ public interface ILoopaSalesGateway
 
     /// <returns>null si no existe o pertenece a otro comercio.</returns>
     Task<SaleState?> GetStateAsync(LoopaContext context, string saleId, CancellationToken ct);
+
+    /// <returns>null si no existe o pertenece a otro comercio.</returns>
+    Task<SaleDetails?> GetDetailsAsync(LoopaContext context, string saleId, CancellationToken ct);
+
+    /// <summary>Marca la venta con factura DIAN asociada (facturada_electronicamente_c).</summary>
+    Task MarkInvoicedAsync(LoopaContext context, string saleId, CancellationToken ct);
 }
 
 public sealed record QrChargeRequest(string CommerceId, string SaleId, string Reference, long AmountMinor, string Description, DateTime ExpiresAt);

@@ -20,6 +20,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<ReconciliationRunEntity> ReconciliationRuns => Set<ReconciliationRunEntity>();
     public DbSet<LoopaSessionEntity> LoopaSessions => Set<LoopaSessionEntity>();
     public DbSet<LoopaSaleRequestEntity> LoopaSaleRequests => Set<LoopaSaleRequestEntity>();
+    public DbSet<LoopaInvoiceEntity> LoopaInvoices => Set<LoopaInvoiceEntity>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder b)
     {
@@ -179,6 +180,19 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.Property(x => x.Status).HasMaxLength(16);
             e.Property(x => x.SaleId).HasMaxLength(64);
             e.Property(x => x.ResultJson).HasMaxLength(16384);
+        });
+
+        m.Entity<LoopaInvoiceEntity>(e =>
+        {
+            e.ToTable("loopa_invoices");
+            e.HasKey(x => new { x.CommerceId, x.SaleId });                          // una factura por venta
+            e.HasIndex(x => new { x.CommerceId, x.Prefix, x.Number }).IsUnique();  // un número por factura
+            e.Property(x => x.CommerceId).HasMaxLength(64);
+            e.Property(x => x.SaleId).HasMaxLength(64);
+            e.Property(x => x.Prefix).HasMaxLength(8);
+            e.Property(x => x.ResolutionNumber).HasMaxLength(64);
+            e.Property(x => x.InvoiceId).HasMaxLength(64);
+            e.Property(x => x.Status).HasMaxLength(16);
         });
     }
 

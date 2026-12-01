@@ -164,3 +164,19 @@ public sealed class LoopaSaleRequestEntity
     public DateTime StartedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
 }
+
+/// <summary>Número de factura electrónica reservado para una venta de Loopa: una factura por venta, un número por factura.</summary>
+public sealed class LoopaInvoiceEntity
+{
+    public string CommerceId { get; set; } = default!;
+    public string SaleId { get; set; } = default!;
+    public string Prefix { get; set; } = default!;
+    public long Number { get; set; }
+    public string ResolutionNumber { get; set; } = default!;
+    /// <summary>Id de LP_FacturacionElectronica, una vez creada.</summary>
+    public string? InvoiceId { get; set; }
+    /// <summary>Processing | Accepted | Rejected</summary>
+    public string Status { get; set; } = default!;
+    public DateTime StartedAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
+}

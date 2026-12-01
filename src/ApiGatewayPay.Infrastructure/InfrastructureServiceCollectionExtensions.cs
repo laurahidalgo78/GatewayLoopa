@@ -19,6 +19,7 @@ using ApiGatewayPay.Infrastructure.Bank.Webhooks;
 using ApiGatewayPay.Infrastructure.Crypto;
 using ApiGatewayPay.Infrastructure.External;
 using ApiGatewayPay.Infrastructure.Http;
+using ApiGatewayPay.Infrastructure.Invoicing;
 using ApiGatewayPay.Infrastructure.Messaging;
 using ApiGatewayPay.Infrastructure.Openpay;
 using ApiGatewayPay.Infrastructure.Persistence;
@@ -206,6 +207,14 @@ public static class InfrastructureServiceCollectionExtensions
                 services.AddScoped<ILoopaSalesGateway, SuiteCrmSalesGateway>();
                 services.AddScoped<ILoopaSaleRequestStore, EfLoopaSaleRequestStore>();
                 services.AddScoped<ILoopaTreasuryGateway, SuiteCrmTreasuryGateway>();
+                services.AddScoped<ILoopaInvoiceGateway, SuiteCrmInvoiceGateway>();
+                services.AddScoped<ILoopaInvoiceStore, EfLoopaInvoiceStore>();
+                _ = options.Invoicing.Adapter switch
+                {
+                    "None" => services.AddSingleton<ILoopaInvoicingProvider, UnavailableInvoicingProvider>(),
+                    "Mock" => services.AddSingleton<ILoopaInvoicingProvider, SimulatedInvoicingProvider>(),
+                    _ => throw new InvalidOperationException($"Loopa:Invoicing:Adapter desconocido: {options.Invoicing.Adapter}"),
+                };
                 _ = options.Payments.Adapter switch
                 {
                     "None" => services.AddSingleton<ILoopaQrPaymentProvider, UnavailableQrPaymentProvider>(),

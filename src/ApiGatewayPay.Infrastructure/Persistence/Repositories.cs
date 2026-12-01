@@ -260,3 +260,70 @@ public sealed class EfLoopaSaleRequestStore(AppDbContext db, TimeProvider time) 
     private IQueryable<LoopaSaleRequestEntity> Request(string commerceId, string idempotencyKey) =>
         db.LoopaSaleRequests.Where(x => x.CommerceId == commerceId && x.IdempotencyKey == idempotencyKey);
 }
+
+public sealed class EfLoopaInvoiceStore(AppDbContext db, TimeProvider time) : ILoopaInvoiceStore
+{
+    private const int MaxAttempts = 5;
+
+    public async Task<InvoiceReservation?> ReserveAsync(string commerceId, string saleId, InvoiceResolution resolution, CancellationToken ct)
+    {
+        for (var attempt = 0; attempt < MaxAttempts; attempt++)
+        {
+            if (await Invoice(commerceId, saleId).AsNoTracking().FirstOrDefaultAsync(ct) is { } existing) return Map(existing, existing: true);
+
+            var last = await db.LoopaInvoices.Where(x => x.CommerceId == commerceId && x.Prefix == resolution.Prefix).MaxAsync(x => (long?)x.Number, ct);
+            var next = Math.Max((last ?? 0) + 1, resolution.RangeStart);
+            if (next > resolution.RangeEnd) return null;
+
+            var now = time.GetUtcNow().UtcDateTime;
+            var entity = new LoopaInvoiceEntity
+            {
+                CommerceId = commerceId, SaleId = saleId, Prefix = resolution.Prefix, Number = next, ResolutionNumber = resolution.ResolutionNumber,
+                Status = nameof(InvoiceReservationStatus.Processing), StartedAt = now, UpdatedAt = now,
+            };
+            db.LoopaInvoices.Add(entity);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                return Map(entity, existing: false);
+            }
+            catch (DbUpdateException ex) when (EfUnitOfWork.IsUniqueViolation(ex))
+            {
+                // Otra venta tomó ese número u otra petición reservó esta venta: los índices únicos deciden; se vuelve a mirar.
+                db.ChangeTracker.Clear();
+            }
+        }
+        throw new ConcurrencyConflictException("No se pudo reservar un número de factura por concurrencia. Reintente.");
+    }
+
+    public async Task<bool> TryResumeAsync(string commerceId, string saleId, InvoiceReservation current, CancellationToken ct)
+    {
+        var now = time.GetUtcNow().UtcDateTime;
+        var status = current.Status.ToString();
+        return await Invoice(commerceId, saleId)
+            .Where(x => x.Status == status && x.StartedAt == current.StartedAt)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(x => x.Status, nameof(InvoiceReservationStatus.Processing))
+                .SetProperty(x => x.StartedAt, now)
+                .SetProperty(x => x.UpdatedAt, now), ct) == 1;
+    }
+
+    public Task SetInvoiceIdAsync(string commerceId, string saleId, string invoiceId, CancellationToken ct)
+    {
+        var now = time.GetUtcNow().UtcDateTime;
+        return Invoice(commerceId, saleId).ExecuteUpdateAsync(s => s.SetProperty(x => x.InvoiceId, invoiceId).SetProperty(x => x.UpdatedAt, now), ct);
+    }
+
+    public Task SetStatusAsync(string commerceId, string saleId, InvoiceReservationStatus status, CancellationToken ct)
+    {
+        var now = time.GetUtcNow().UtcDateTime;
+        var value = status.ToString();
+        return Invoice(commerceId, saleId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, value).SetProperty(x => x.UpdatedAt, now), ct);
+    }
+
+    private IQueryable<LoopaInvoiceEntity> Invoice(string commerceId, string saleId) =>
+        db.LoopaInvoices.Where(x => x.CommerceId == commerceId && x.SaleId == saleId);
+
+    private static InvoiceReservation Map(LoopaInvoiceEntity e, bool existing) =>
+        new(e.Number, e.InvoiceId, Enum.Parse<InvoiceReservationStatus>(e.Status), e.StartedAt, existing);
+}

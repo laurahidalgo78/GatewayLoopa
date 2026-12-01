@@ -11,6 +11,14 @@ public sealed class LoopaOptions
     public SuiteCrmOptions SuiteCrm { get; set; } = new();
     public LoopaPublicProfileOptions PublicProfile { get; set; } = new();
     public LoopaPaymentsOptions Payments { get; set; } = new();
+    public LoopaInvoicingOptions Invoicing { get; set; } = new();
+}
+
+/// <summary>Proveedor tecnológico de facturación electrónica DIAN.</summary>
+public sealed class LoopaInvoicingOptions
+{
+    /// <summary>None (sin facturación) | Mock (simulador, solo desarrollo). El adaptador real llegará con el contrato del proveedor.</summary>
+    public string Adapter { get; set; } = "None";
 }
 
 /// <summary>Pasarela de cobro QR Bre-B (Openpay).</summary>
