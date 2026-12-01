@@ -18,6 +18,18 @@ public sealed class LoopaPaymentsOptions
 {
     /// <summary>None (sin cobro QR) | Mock (simulador, solo desarrollo). El adaptador real de Openpay llegará con su contrato.</summary>
     public string Adapter { get; set; } = "None";
+
+    /// <summary>
+    /// Verificación de POST /api/v1/webhooks/openpay: firma sobre "{timestamp}.{nonce}.{cuerpo}", timestamp con tolerancia,
+    /// nonce de un solo uso y, opcionalmente, rangos IP de la pasarela. Se ajusta al esquema real de Openpay con su contrato.
+    /// </summary>
+    public Core.UseCases.Webhooks.WebhookSecurityOptions Webhooks { get; set; } = new()
+    {
+        SignatureHeader = "X-Loopa-Signature",
+        TimestampHeader = "X-Loopa-Timestamp",
+        NonceHeader = "X-Loopa-Nonce",
+        SecretName = "openpay/webhook-secret",
+    };
 }
 
 /// <summary>Micrositio público (GET /api/public/v1/perfil/{slug}).</summary>

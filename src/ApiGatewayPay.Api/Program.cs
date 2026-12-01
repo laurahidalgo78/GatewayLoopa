@@ -6,6 +6,7 @@ using ApiGatewayPay.Api.Endpoints;
 using ApiGatewayPay.Api.Middleware;
 using ApiGatewayPay.Api.Security;
 using ApiGatewayPay.Core;
+using ApiGatewayPay.Core.Ports.Messaging;
 using ApiGatewayPay.Core.UseCases.Loopa;
 using ApiGatewayPay.Infrastructure;
 using ApiGatewayPay.Infrastructure.Http;
@@ -131,6 +132,10 @@ if (auth.Mode is "Local" or "Loopa")
         builder.Services.AddScoped<LoopaProductService>();
         builder.Services.AddScoped<LoopaPublicProfileService>();
         builder.Services.AddScoped<LoopaSaleService>();
+        builder.Services.AddScoped<LoopaPaymentWebhookService>();
+        builder.Services.AddScoped<LoopaPaymentConfirmationService>();
+        builder.Services.AddScoped<IJobHandler, ProcessLoopaPaymentWebhookHandler>();
+        builder.Services.AddScoped<LoopaTreasuryService>();
         builder.Services.Configure<LoopaOfflineBundleOptions>(config.GetSection(LoopaOfflineBundleOptions.Section));
         builder.Services.AddSingleton<OfflineBundleSigningKey>();
         builder.Services.AddSingleton<OfflineBundleSealer>();
@@ -296,6 +301,7 @@ if (auth.Mode == "Loopa")
     app.MapLoopaCommerceEndpoints();
     app.MapLoopaCatalogEndpoints();
     app.MapLoopaSaleEndpoints();
+    app.MapLoopaPaymentEndpoints();
 }
 if (openApiEnabled) app.MapOpenApi("/openapi/{documentName}.json").AllowAnonymous();
 

@@ -2,6 +2,7 @@ using System.Text;
 using ApiGatewayPay.Core.Common;
 using ApiGatewayPay.Core.Domain.Loopa;
 using ApiGatewayPay.Core.Ports.Backend;
+using ApiGatewayPay.Core.Ports.Bank;
 using ApiGatewayPay.Core.Ports.External;
 using ApiGatewayPay.Core.Ports.Loopa;
 using ApiGatewayPay.Core.UseCases.Loopa;
@@ -50,7 +51,7 @@ public class EmvQrTests
     [Fact]
     public async Task The_simulated_charge_is_a_dynamic_emvco_qr_with_amount_reference_and_crc()
     {
-        var charge = await new SimulatedQrPaymentProvider().CreateChargeAsync(null!,
+        var charge = await new SimulatedQrPaymentProvider(null!, null!).CreateChargeAsync(null!,
             new QrChargeRequest("acc-1", "venta-1", "VTA-20261201-ABCD1234", 4_515_000, "Venta", DateTime.UtcNow.AddMinutes(10)), default);
         var payload = charge.Payload;
         Assert.StartsWith("000201010212", payload);                  // versión + QR dinámico
@@ -284,7 +285,11 @@ public class LoopaSaleServiceTests
         }
 
         public Task AddLinesAsync(LoopaContext context, string saleId, SaleDraft draft, CancellationToken ct) => Step("lines");
-        public Task RecordIncomeAsync(LoopaContext context, string saleId, SaleDraft draft, CancellationToken ct) => Step("income");
+        public Task RecordIncomeAsync(LoopaContext context, string saleId, IncomeRecord income, CancellationToken ct) => Step("income");
+        public Task<bool> HasIncomeAsync(LoopaContext context, string saleId, string externalReference, CancellationToken ct) => Task.FromResult(false);
+        public Task MarkPaidAsync(LoopaContext context, string saleId, CancellationToken ct) => Step("paid");
+        public Task<IReadOnlyList<SaleLine>> GetLinesAsync(LoopaContext context, string saleId, CancellationToken ct) => Task.FromResult<IReadOnlyList<SaleLine>>([]);
+        public Task<SaleReference?> FindByChargeAsync(string chargeId, CancellationToken ct) => Task.FromResult<SaleReference?>(null);
         public Task AttachQrChargeAsync(LoopaContext context, string saleId, QrCharge charge, CancellationToken ct) => Step("qr");
         public Task DecrementStockAsync(LoopaContext context, IReadOnlyList<SaleLine> lines, CancellationToken ct) => Step("stock");
         public Task<SaleState?> GetStateAsync(LoopaContext context, string saleId, CancellationToken ct) => Task.FromResult(State);
@@ -316,6 +321,10 @@ public class LoopaSaleServiceTests
             Cancelled.Add(chargeId);
             return Task.CompletedTask;
         }
+
+        public Task<ChargeInfo> GetChargeAsync(string commerceId, string chargeId, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task<PaymentNotification> VerifyAndParseWebhookAsync(BankWebhookEnvelope envelope, CancellationToken ct) => throw new NotSupportedException();
     }
 
     private sealed class FakeAlerts : IAlertNotifier

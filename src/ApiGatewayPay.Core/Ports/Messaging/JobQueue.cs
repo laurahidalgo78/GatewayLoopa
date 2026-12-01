@@ -33,6 +33,7 @@ public static class JobTypes
     public const string PaymentInquiry = "payment.inquiry";
     public const string ProcessBankWebhook = "bank.webhook.process";
     public const string NotifyBackend = "backend.notify";
+    public const string ProcessLoopaPaymentWebhook = "loopa.payment.webhook";
 }
 
 public sealed record PaymentJob(Guid PaymentId);

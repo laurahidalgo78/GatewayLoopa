@@ -25,7 +25,7 @@ public sealed class SuiteCrmCommerceGateway(
     private async Task<SuiteCrmRecord?> ReadAsync(LoopaContext context, CancellationToken ct)
     {
         if (_cached is { } cached && cached.CommerceId == context.CommerceId) return cached.Record;
-        var client = clients.ForSession(context.SessionId, sessions);
+        var client = clients.For(context, sessions);
         var related = await client.ListRelatedAsync(LoopaRelationship.ComercioParametrizacion, context.CommerceId, ct);
         if (related.Count > 1) throw new SuiteCrmContractException("El comercio tiene más de una parametrización (la relación es 1:1).");
         var record = related.Count == 0 ? null : await client.GetAsync(LoopaModule.Parametrizacion, related[0].Id, ct);

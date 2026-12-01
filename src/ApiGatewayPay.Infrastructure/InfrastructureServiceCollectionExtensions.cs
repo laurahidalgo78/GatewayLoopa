@@ -205,6 +205,7 @@ public static class InfrastructureServiceCollectionExtensions
                 services.AddSingleton<ILoopaPublicProfileGateway, SuiteCrmPublicProfileGateway>();
                 services.AddScoped<ILoopaSalesGateway, SuiteCrmSalesGateway>();
                 services.AddScoped<ILoopaSaleRequestStore, EfLoopaSaleRequestStore>();
+                services.AddScoped<ILoopaTreasuryGateway, SuiteCrmTreasuryGateway>();
                 _ = options.Payments.Adapter switch
                 {
                     "None" => services.AddSingleton<ILoopaQrPaymentProvider, UnavailableQrPaymentProvider>(),

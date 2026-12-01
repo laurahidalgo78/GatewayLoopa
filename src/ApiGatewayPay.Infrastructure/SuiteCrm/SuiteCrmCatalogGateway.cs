@@ -8,7 +8,7 @@ public sealed class SuiteCrmCatalogGateway(SuiteCrmClientFactory clients, ILoopa
 {
     public async Task<Catalog> ListActiveProductsAsync(LoopaContext context, int max, CancellationToken ct)
     {
-        var (records, complete) = await SuiteCrmProducts.ListActiveAsync(clients.ForSession(context.SessionId, sessions), context.CommerceId, max, ct);
+        var (records, complete) = await SuiteCrmProducts.ListActiveAsync(clients.For(context, sessions), context.CommerceId, max, ct);
         return new Catalog(records.Select(SuiteCrmProducts.ToCatalogProduct).ToList(), complete);
     }
 }

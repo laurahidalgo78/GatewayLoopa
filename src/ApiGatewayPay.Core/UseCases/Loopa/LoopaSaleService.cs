@@ -189,7 +189,8 @@ public sealed class LoopaSaleService(
             }
             else
             {
-                await sales.RecordIncomeAsync(context, saleId, draft, ct);
+                await sales.RecordIncomeAsync(context, saleId,
+                    new IncomeRecord(draft.Code, draft.Method, draft.Totals.TotalMinor, 0, draft.Code, draft.SoldAt), ct);
             }
             var change = draft.Method == SalePaymentMethod.Cash && command.CashReceivedMinor is { } received ? received - draft.Totals.TotalMinor : (long?)null;
             return new SaleResult(saleId, draft.Code, draft.Status, draft.Method, draft.Totals, charge, change);

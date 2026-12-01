@@ -209,5 +209,9 @@ public sealed class SuiteCrmClientFactory(
     public ISuiteCrmClient ForSession(Guid sessionId, ILoopaSessionStore sessions) =>
         Create(new UserSessionTokenSource(sessionId, sessions, tokenClient, protector, time));
 
+    /// <summary>Usuario del contexto, o la cuenta de servicio si es un flujo de sistema (LoopaContext.ForSystem).</summary>
+    public ISuiteCrmClient For(LoopaContext context, ILoopaSessionStore sessions) =>
+        context.IsSystem ? ForService() : ForSession(context.SessionId, sessions);
+
     public ISuiteCrmClient Create(ISuiteCrmTokenSource tokens) => new SuiteCrmClient(httpFactory, catalog, options, tokens, logger);
 }

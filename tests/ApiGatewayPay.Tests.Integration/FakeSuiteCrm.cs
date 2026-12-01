@@ -87,8 +87,12 @@ public sealed class FakeSuiteCrm
             ("GET", "/Api/V8/module/AOS_Products") => Data($"[{Cafe},{ForeignProduct},{InactiveProduct}]"),
             ("GET", "/Api/V8/module/AOS_Products/prod-cafe") => Data(Cafe),
             ("GET", "/Api/V8/module/AOS_Products/prod-ajeno") => Data(ForeignProduct),
-            ("GET", "/Api/V8/module/LP_LP_Ventas") => Data(SalesWithKey(query["filter[uuid_offline_c][value]"])),
+            ("GET", "/Api/V8/module/LP_LP_Ventas") => Data(Filtered("LP_LP_Ventas", query)),
+            ("GET", "/Api/V8/module/LP_LP_Pagos") => Data(Filtered("LP_LP_Pagos", query, ForeignPayment)),
             ("GET", "/Api/V8/module/LP_LP_Ventas/venta-ajena") => Data(ForeignSale),
+            ("GET", var p) when p.EndsWith("/relationships/lp_lp_ventas_lp_lp_ventaitems", StringComparison.Ordinal) =>
+                Data("[" + string.Join(',', Records("LP_LP_VentaItems")
+                    .Where(i => (string?)i["attributes"]!["venta_id_c"] == p.Split('/')[5]).Select(i => i.ToJsonString())) + "]"),
             ("GET", var p) when p.StartsWith("/Api/V8/module/LP_LP_Ventas/", StringComparison.Ordinal) =>
                 Record("LP_LP_Ventas", p[(p.LastIndexOf('/') + 1)..]) is { } sale ? Data(sale.ToJsonString()) : new HttpResponseMessage(HttpStatusCode.NotFound),
             ("POST", var p) when p.Contains("/relationships/", StringComparison.Ordinal) => Json(HttpStatusCode.OK, """{"meta":{"message":"ok"}}""", VndApi),
@@ -98,9 +102,24 @@ public sealed class FakeSuiteCrm
         };
     }
 
-    private string SalesWithKey(string? key) => "[" + string.Join(',', Records("LP_LP_Ventas")
-        .Where(s => key is not null && s["attributes"]?["uuid_offline_c"]?.GetValue<string>() == key)
-        .Select(s => s.ToJsonString())) + "]";
+    /// <summary>Registros guardados que cumplen los filtros de igualdad (sintaxis del contrato), más los extra que se pasen.</summary>
+    private string Filtered(string type, System.Collections.Specialized.NameValueCollection query, params string[] extra)
+    {
+        var equalities = query.AllKeys.OfType<string>()
+            .Where(k => k.EndsWith("][operator]", StringComparison.Ordinal) && query[k] == "eq")
+            .Select(k => (Field: k["filter[".Length..k.IndexOf(']', StringComparison.Ordinal)], Value: query[k.Replace("[operator]", "[value]", StringComparison.Ordinal)]))
+            .ToList();
+        var matches = Records(type)
+            .Where(r => equalities.All(e => r["attributes"]?[e.Field] is JsonValue v && v.ToString() == e.Value))
+            .Select(r => r.ToJsonString());
+        return "[" + string.Join(',', matches.Concat(extra)) + "]";
+    }
+
+    /// <summary>Movimiento de otro comercio que este SuiteCRM "mal configurado" devuelve siempre: el gateway debe descartarlo.</summary>
+    private const string ForeignPayment = """
+        {"type":"LP_LP_Pagos","id":"pago-ajeno","attributes":{"name":"ING-AJENO","account_id_c":"otro-comercio","tipo_registro_c":"Ingreso",
+         "medio_pago_c":"Efectivo","monto_bruto_c":"999","monto_neto_c":"999","fecha_movimiento_c":"2026-12-01 10:00:00"}}
+        """;
 
     private const string ForeignSale =
         """{"type":"LP_LP_Ventas","id":"venta-ajena","attributes":{"name":"VTA-AJENA","account_id_c":"otro-comercio","estado_pago_c":"Pagado"}}""";

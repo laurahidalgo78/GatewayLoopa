@@ -33,5 +33,5 @@ public sealed class SuiteCrmProductGateway(SuiteCrmClientFactory clients, ILoopa
     public Task UpdateAsync(LoopaContext context, string productId, ProductDraft draft, CancellationToken ct) =>
         Client(context).UpdateAsync(LoopaModule.Productos, productId, SuiteCrmProducts.ToAttributes(draft), ct);
 
-    private ISuiteCrmClient Client(LoopaContext context) => clients.ForSession(context.SessionId, sessions);
+    private ISuiteCrmClient Client(LoopaContext context) => clients.For(context, sessions);
 }

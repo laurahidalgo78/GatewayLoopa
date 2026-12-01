@@ -22,7 +22,9 @@ La API Gateway consume **SuiteCRM API V8** (JSON:API + OAuth2) como núcleo de d
 | Productos | `Infrastructure/SuiteCrm/SuiteCrmProductGateway.cs`, `SuiteCrmProducts.cs` | Catálogo filtrado y asignado al comercio del token |
 | Micrositio | `Infrastructure/SuiteCrm/SuiteCrmPublicProfileGateway.cs` | Perfil público con lista blanca de campos, URLs https y caché |
 | Ventas | `Core/UseCases/Loopa/LoopaSaleService.cs`, `Infrastructure/SuiteCrm/SuiteCrmSalesGateway.cs` | Venta, ítems, ingreso, idempotencia y compensación |
-| Cobro QR | `Infrastructure/Openpay/QrPaymentProviders.cs` | Interfaz de Openpay; simulador EMVCo para desarrollo |
+| Cobro QR | `Infrastructure/Openpay/QrPaymentProviders.cs` | Interfaz de Openpay; simulador EMVCo para desarrollo; formato del webhook |
+| Confirmación de pago | `Core/UseCases/Loopa/LoopaPaymentServices.cs` | Webhook → bandeja → cola → consulta a la pasarela → venta pagada |
+| Tesorería | `Infrastructure/SuiteCrm/SuiteCrmTreasuryGateway.cs` | Movimientos de LP_Pagos del comercio |
 
 Reglas del cliente:
 
@@ -295,3 +297,47 @@ Datos del micrositio `loopa.co/t/{slug}`. La respuesta se arma con:
 - **Claves de lista:** las no confirmadas por el contrato son `Nequi`, `Daviplata`, `Efectivo`, `Transferencia_Bancaria`, `Fallido`, `Expirado` y `Anulado`.
 - **Código de venta:** es `VTA-<fecha>-<8 hex>`, derivado de la clave. Un consecutivo `VTA-2026-000145` requiere un generador en SuiteCRM (logic hook).
 - **Reglas fiscales:** confirmar con facturación electrónica el cálculo del IVA con descuento y el redondeo.
+
+## 10. Webhook de la pasarela y tesorería
+
+### `POST /api/v1/webhooks/openpay` (sin usuario)
+
+```
+Openpay ── webhook firmado ──▶ verificar firma, timestamp y nonce (+ IP) ─▶ deduplicar (evento + transaction.id) ─▶ bandeja ─▶ cola
+cola ─▶ venta por openpay_charge_id_c ─▶ CONSULTA a la pasarela (¿pagado? ¿monto?) ─▶ ingreso Openpay_BreB ─▶ venta Pagado ─▶ inventario
+```
+
+- **El webhook solo dispara el proceso:** el estado se toma de una consulta autenticada a la pasarela. Un webhook falsificado no puede marcar una venta como pagada, aunque se filtre el secreto.
+- **Respuesta:** `202` (aceptado) o `200 duplicate` (reenvío del mismo evento con otro nonce). Una firma inválida o un nonce repetido responden `401 webhook_rejected`.
+- **Deduplicación:** por **evento + `transaction.id`**, porque `charge.created` y `charge.succeeded` comparten la transacción.
+- **`charge.succeeded`:**
+  - Venta `Pendiente` (o con QR vencido): se crea el ingreso con la comisión de la pasarela y `referencia_externa_c` = transacción, la venta pasa a `Pagado` y se descuenta el inventario.
+  - Es idempotente: un reintento no duplica el ingreso.
+  - Se escribe con la cuenta de servicio, en nombre del comercio de la venta.
+- **Alertas sin aplicar el pago:**
+
+  | Alerta | Cuándo |
+  |---|---|
+  | `loopa_payment_without_sale` | Pago sin venta asociada |
+  | `loopa_payment_on_voided_sale` | Pago sobre una venta anulada o fallida (hay que devolverlo) |
+  | `loopa_payment_amount_mismatch` | El monto pagado no coincide con el total de la venta |
+
+- **Eventos registrados sin acción:** `charge.created`, `charge.refunded` y `payout.succeeded` quedan en la bandeja (`webhook_inbox`), hasta definir cómo se tratan devoluciones y liquidaciones.
+- **Verificación (`Loopa:Payments:Webhooks`):** HMAC-SHA256 sobre `{timestamp}.{nonce}.{cuerpo}` en `X-Loopa-Signature`/`-Timestamp`/`-Nonce`, secreto `openpay/webhook-secret` y, opcionalmente, `AllowedCidrs`. Con el contrato de Openpay se ajusta su esquema real en el adaptador; el resto del flujo no cambia.
+- **Simulador (`Mock`):** toda orden que creó la instancia se considera pagada cuando llega su webhook firmado (sin comisión).
+- **Tiempo real:** no hay canal en tiempo real (WebSocket/Push, §5.1). La app confirma con `GET /api/v1/ventas/{id}/estado`.
+
+### `GET / POST /api/v1/pagos` (tesorería)
+
+| Método | Scope | Qué hace |
+|---|---|---|
+| `GET /api/v1/pagos?tipo=&desde=&hasta=&pagina=&limite=` | `pagos:read` (administrador, contador) | Movimientos del comercio: `ingreso`, `egreso`, `transferencia_pasarela` |
+| `POST /api/v1/pagos` + `Idempotency-Key` | `pagos:write` (administrador) | Registra un **egreso** o una **transferencia de pasarela** |
+
+- **Ingresos:** nunca se registran a mano; nacen de las ventas. Así nadie puede inflar la caja.
+- **Egresos:** sin comisión, quedan `Confirmado`.
+- **Transferencias de pasarela:** con comisión opcional, quedan `Dispersado`, con neto = monto - comisión.
+- **Idempotencia:** el `name` del movimiento (`EGR-`/`TRF-` + huella de la clave) permite que un reintento devuelva el mismo movimiento (`Idempotent-Replayed: true`). Dos peticiones simultáneas con la misma clave pueden, en un margen mínimo, crear dos.
+- **Fechas:** no se admiten fechas futuras. `desde` se filtra en SuiteCRM y `hasta` en el gateway, porque la sintaxis de filtros admite un operador por campo.
+- **Aislamiento:** siempre filtrado por `account_id_c` del comercio. Un movimiento ajeno que devuelva SuiteCRM se descarta.
+- **Claves no confirmadas en el contrato:** `Egreso`, `Transferencia_Pasarela`, `Rechazado`.

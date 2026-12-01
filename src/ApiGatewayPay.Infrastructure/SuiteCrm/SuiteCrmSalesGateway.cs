@@ -70,26 +70,63 @@ public sealed class SuiteCrmSalesGateway(SuiteCrmClientFactory clients, ILoopaSe
         }
     }
 
-    public async Task RecordIncomeAsync(LoopaContext context, string saleId, SaleDraft draft, CancellationToken ct)
+    public async Task RecordIncomeAsync(LoopaContext context, string saleId, IncomeRecord income, CancellationToken ct)
     {
         var client = Client(context);
-        var total = Pesos(draft.Totals.TotalMinor);
-        var income = await client.CreateAsync(LoopaModule.Pagos, new Dictionary<string, object?>
+        var record = await client.CreateAsync(LoopaModule.Pagos, new Dictionary<string, object?>
         {
-            ["name"] = $"ING-{draft.Code}",
+            ["name"] = $"ING-{income.SaleCode}",
             [CommerceField] = context.CommerceId,
             ["venta_id_c"] = saleId,
-            ["tipo_registro_c"] = "Ingreso",
-            ["medio_pago_c"] = SuiteCrmSaleKeys.IncomeMethod(draft.Method),
-            ["monto_bruto_c"] = total,
-            ["comision_pasarela_c"] = 0m,
-            ["monto_neto_c"] = total,
-            ["referencia_externa_c"] = draft.Code,
-            ["estado_conciliacion_c"] = "Confirmado",
-            ["fecha_movimiento_c"] = draft.SoldAt,
-            ["observaciones_c"] = $"Venta {draft.Code}",
+            ["tipo_registro_c"] = SuiteCrmTreasuryKeys.Type(TreasuryType.Income),
+            ["medio_pago_c"] = SuiteCrmSaleKeys.IncomeMethod(income.Method),
+            ["monto_bruto_c"] = Pesos(income.GrossMinor),
+            ["comision_pasarela_c"] = Pesos(income.FeeMinor),
+            ["monto_neto_c"] = Pesos(income.GrossMinor - income.FeeMinor),
+            ["referencia_externa_c"] = income.ExternalReference,
+            ["estado_conciliacion_c"] = SuiteCrmTreasuryKeys.Status(ReconciliationStatus.Confirmed),
+            ["fecha_movimiento_c"] = income.Date,
+            ["observaciones_c"] = $"Venta {income.SaleCode}",
         }, ct);
-        await client.LinkAsync(LoopaRelationship.VentaPagos, saleId, income.Id, ct);
+        await client.LinkAsync(LoopaRelationship.VentaPagos, saleId, record.Id, ct);
+    }
+
+    public async Task<bool> HasIncomeAsync(LoopaContext context, string saleId, string externalReference, CancellationToken ct)
+    {
+        var query = new SuiteCrmQuery()
+            .Where("referencia_externa_c", SuiteCrmOperator.Eq, externalReference)
+            .Where(CommerceField, SuiteCrmOperator.Eq, context.CommerceId)
+            .Page(1, 20);
+        var found = await Client(context).ListAsync(LoopaModule.Pagos, query, ct);
+        return found.Items.Any(p => p.GetString("venta_id_c") == saleId);
+    }
+
+    public Task MarkPaidAsync(LoopaContext context, string saleId, CancellationToken ct) =>
+        Client(context).UpdateAsync(LoopaModule.Ventas, saleId,
+            new Dictionary<string, object?> { ["estado_pago_c"] = SuiteCrmSaleKeys.Status(SaleStatus.Paid) }, ct);
+
+    public async Task<IReadOnlyList<SaleLine>> GetLinesAsync(LoopaContext context, string saleId, CancellationToken ct)
+    {
+        var client = Client(context);
+        var lines = new List<SaleLine>();
+        foreach (var related in await client.ListRelatedAsync(LoopaRelationship.VentaItems, saleId, ct))
+        {
+            // Según la versión, la relación trae el ítem completo o solo su identificador.
+            var item = related.Attributes.ContainsKey("cantidad_c") ? related : await client.GetAsync(LoopaModule.VentaItems, related.Id, ct);
+            if (item?.GetDecimal("cantidad_c") is not { } quantity) continue;
+            lines.Add(new SaleLine(item.GetString("product_id_c"), item.GetString("descripcion_item_c") ?? "", quantity,
+                item.GetMinorUnits("precio_unitario_c") ?? 0, item.GetDecimal("porcentaje_iva_c") ?? 0, item.GetMinorUnits("subtotal_item_c") ?? 0, 0));
+        }
+        return lines;
+    }
+
+    /// <summary>Búsqueda de sistema (cuenta de servicio): la orden de cobro es única y la venta dice a qué comercio pertenece.</summary>
+    public async Task<SaleReference?> FindByChargeAsync(string chargeId, CancellationToken ct)
+    {
+        var query = new SuiteCrmQuery().Where("openpay_charge_id_c", SuiteCrmOperator.Eq, chargeId).Page(1, 2);
+        var found = (await clients.ForService().ListAsync(LoopaModule.Ventas, query, ct)).Items;
+        if (found.Count != 1) return null; // ninguna, o una orden repetida en dos ventas: no se aplica el pago a ciegas
+        return found[0].GetString(CommerceField) is { } commerceId && JsonApi.IsValidId(commerceId) ? new SaleReference(found[0].Id, commerceId) : null;
     }
 
     public Task AttachQrChargeAsync(LoopaContext context, string saleId, QrCharge charge, CancellationToken ct) =>
@@ -136,7 +173,7 @@ public sealed class SuiteCrmSalesGateway(SuiteCrmClientFactory clients, ILoopaSe
             r.GetMinorUnits("valor_total_c"), qr, r.GetDateTime("date_modified"));
     }
 
-    private ISuiteCrmClient Client(LoopaContext context) => clients.ForSession(context.SessionId, sessions);
+    private ISuiteCrmClient Client(LoopaContext context) => clients.For(context, sessions);
 
     private static decimal Pesos(long minor) => minor / 100m;
 
@@ -185,11 +222,49 @@ internal static class SuiteCrmSaleKeys
 
     public static SalePaymentMethod? ReadMethod(string? key) => key switch
     {
-        "qr_breb_openpay" => SalePaymentMethod.QrBreB,
+        "qr_breb_openpay" or "openpay_breb" => SalePaymentMethod.QrBreB,
         "nequi" => SalePaymentMethod.Nequi,
         "daviplata" => SalePaymentMethod.Daviplata,
         "efectivo" => SalePaymentMethod.Cash,
         "transferencia_bancaria" => SalePaymentMethod.BankTransfer,
+        _ => null,
+    };
+}
+
+/// <summary>Claves de LP_Pagos. Confirmadas en el contrato: Ingreso, Confirmado, Dispersado. El resto sigue la misma convención.</summary>
+internal static class SuiteCrmTreasuryKeys
+{
+    public static string Type(TreasuryType type) => type switch
+    {
+        TreasuryType.Income => "Ingreso",
+        TreasuryType.Expense => "Egreso",
+        TreasuryType.GatewayTransfer => "Transferencia_Pasarela",
+        _ => throw new ArgumentOutOfRangeException(nameof(type)),
+    };
+
+    public static string Status(ReconciliationStatus status) => status switch
+    {
+        ReconciliationStatus.Pending => "Pendiente",
+        ReconciliationStatus.Confirmed => "Confirmado",
+        ReconciliationStatus.Dispersed => "Dispersado",
+        ReconciliationStatus.Rejected => "Rechazado",
+        _ => throw new ArgumentOutOfRangeException(nameof(status)),
+    };
+
+    public static TreasuryType? ReadType(string? key) => key switch
+    {
+        "ingreso" => TreasuryType.Income,
+        "egreso" => TreasuryType.Expense,
+        "transferencia_pasarela" => TreasuryType.GatewayTransfer,
+        _ => null,
+    };
+
+    public static ReconciliationStatus? ReadStatus(string? key) => key switch
+    {
+        "pendiente" => ReconciliationStatus.Pending,
+        "confirmado" => ReconciliationStatus.Confirmed,
+        "dispersado" => ReconciliationStatus.Dispersed,
+        "rechazado" => ReconciliationStatus.Rejected,
         _ => null,
     };
 }

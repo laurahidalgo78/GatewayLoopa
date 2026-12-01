@@ -15,9 +15,12 @@ namespace ApiGatewayPay.Infrastructure.Bank.Webhooks;
 /// </summary>
 public sealed class WebhookVerifier(ISecretProvider secrets, IOptionsMonitor<WebhookSecurityOptions> options, TimeProvider time)
 {
-    public async Task<(DateTime Timestamp, string Nonce)> VerifyAsync(BankWebhookEnvelope envelope, CancellationToken ct)
+    public Task<(DateTime Timestamp, string Nonce)> VerifyAsync(BankWebhookEnvelope envelope, CancellationToken ct) =>
+        VerifyAsync(envelope, options.CurrentValue, ct);
+
+    /// <summary>Mismo esquema con otra configuración (cabeceras, algoritmo y secreto), p. ej. la de la pasarela de Loopa.</summary>
+    public async Task<(DateTime Timestamp, string Nonce)> VerifyAsync(BankWebhookEnvelope envelope, WebhookSecurityOptions o, CancellationToken ct)
     {
-        var o = options.CurrentValue;
         var signature = Header(envelope, o.SignatureHeader) ?? throw Reject("missing_signature");
         var tsRaw = Header(envelope, o.TimestampHeader) ?? throw Reject("missing_timestamp");
         var nonce = Header(envelope, o.NonceHeader) ?? throw Reject("missing_nonce");

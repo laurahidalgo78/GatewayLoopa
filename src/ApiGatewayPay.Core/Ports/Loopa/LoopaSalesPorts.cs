@@ -18,7 +18,21 @@ public interface ILoopaSalesGateway
     Task AddLinesAsync(LoopaContext context, string saleId, SaleDraft draft, CancellationToken ct);
 
     /// <summary>Ingreso en tesorería (LP_Pagos, tipo Ingreso) de una venta pagada, vinculado a la venta.</summary>
-    Task RecordIncomeAsync(LoopaContext context, string saleId, SaleDraft draft, CancellationToken ct);
+    Task RecordIncomeAsync(LoopaContext context, string saleId, IncomeRecord income, CancellationToken ct);
+
+    /// <summary>true si la venta ya tiene un ingreso con esa referencia externa (para no duplicarlo en un reintento).</summary>
+    Task<bool> HasIncomeAsync(LoopaContext context, string saleId, string externalReference, CancellationToken ct);
+
+    Task MarkPaidAsync(LoopaContext context, string saleId, CancellationToken ct);
+
+    /// <summary>Ítems registrados de una venta.</summary>
+    Task<IReadOnlyList<SaleLine>> GetLinesAsync(LoopaContext context, string saleId, CancellationToken ct);
+
+    /// <summary>
+    /// Venta de cualquier comercio con esa orden de cobro (búsqueda de sistema, cuenta de servicio): un webhook de pago no
+    /// trae el comercio, así que se toma de la venta.
+    /// </summary>
+    Task<SaleReference?> FindByChargeAsync(string chargeId, CancellationToken ct);
 
     Task AttachQrChargeAsync(LoopaContext context, string saleId, QrCharge charge, CancellationToken ct);
 
@@ -44,6 +58,23 @@ public interface ILoopaQrPaymentProvider
 
     /// <summary>Compensación: cancela una orden de cobro cuya venta no quedó registrada, para que nadie la pague.</summary>
     Task CancelChargeAsync(LoopaContext context, string chargeId, CancellationToken ct);
+
+    /// <summary>Estado real de la orden según la pasarela (consulta autenticada): la verdad no la da el webhook.</summary>
+    Task<ChargeInfo> GetChargeAsync(string commerceId, string chargeId, CancellationToken ct);
+
+    /// <summary>Verifica (firma, timestamp, nonce) y lee una notificación. Lanza WebhookVerificationException si no es auténtica.</summary>
+    Task<PaymentNotification> VerifyAndParseWebhookAsync(Bank.BankWebhookEnvelope envelope, CancellationToken ct);
+}
+
+/// <summary>Tesorería del comercio (LP_Pagos): ingresos, egresos y transferencias de pasarela.</summary>
+public interface ILoopaTreasuryGateway
+{
+    Task<TreasuryPage> ListAsync(LoopaContext context, TreasuryFilter filter, int page, int pageSize, CancellationToken ct);
+
+    /// <returns>El movimiento del comercio con esa referencia (name), o null.</returns>
+    Task<TreasuryMovement?> FindByReferenceAsync(LoopaContext context, string reference, CancellationToken ct);
+
+    Task<TreasuryMovement> CreateAsync(LoopaContext context, TreasuryMovementDraft draft, CancellationToken ct);
 }
 
 public enum SaleRequestStatus
