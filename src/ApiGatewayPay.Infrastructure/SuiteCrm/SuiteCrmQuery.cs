@@ -12,8 +12,9 @@ public enum SuiteCrmOperator
 }
 
 /// <summary>
-/// Sintaxis de filtros en la query string. El contrato (loopav1.json) usa <see cref="OperatorValue"/>; la documentación
-/// de la API V8 de SuiteCRM describe <see cref="OperatorKey"/>. Se elige por configuración (Loopa:SuiteCrm:FilterStyle).
+/// Sintaxis de filtros en la query string (Loopa:SuiteCrm:FilterStyle). <see cref="OperatorKey"/> es la de la documentación
+/// de la API V8 y la que acepta el SuiteCRM de Loopa (confirmado en la prueba de humo). <see cref="OperatorValue"/>, la del
+/// ejemplo "Filtrar Accounts" de loopav1.json, lo rechaza con 400 "Filter operator operator is invalid".
 /// </summary>
 public enum SuiteCrmFilterStyle
 {

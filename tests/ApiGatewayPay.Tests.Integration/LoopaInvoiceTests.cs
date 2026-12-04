@@ -96,6 +96,48 @@ public class LoopaInvoiceTests(LoopaApiFactory factory) : IClassFixture<LoopaApi
         Assert.DoesNotContain(factory.SuiteCrm.Records("LP_LP_FacturacionElectronica"), f => (string?)f["attributes"]!["venta_id_c"] == saleId);
     }
 
+    [Fact]
+    public async Task An_invoice_left_processing_is_completed_by_the_provider_notification()
+    {
+        var saleId = await PaidSaleAsync(90_000);
+        var pending = await Invoice(saleId, Customer("Cliente PENDIENTE SAS")); // el simulador deja la factura en Procesando
+        Assert.Equal(HttpStatusCode.Accepted, pending.StatusCode);
+        var invoiceId = (await pending.JsonAsync()).GetProperty("id").GetString()!;
+        var record = factory.SuiteCrm.Record("LP_LP_FacturacionElectronica", invoiceId)!["attributes"]!;
+        Assert.Equal("Procesando", (string)record["estado_dian_c"]!);
+        var transactionId = (string)record["proveedor_tx_id_c"]!;
+
+        using var events = await EventStream.OpenAsync(await Cashier());
+        var notice = await factory.SendWebhookAsync(InvoicingWebhookUrl, "invoicing/webhook-secret", "invoice.accepted", transactionId);
+        Assert.Equal(HttpStatusCode.Accepted, notice.StatusCode);
+
+        var updated = (await events.NextAsync("factura.actualizada"))!.Value;
+        Assert.Equal((saleId, invoiceId, "aceptada"), (updated.GetProperty("ventaId").GetString(), updated.GetProperty("facturaId").GetString(),
+            updated.GetProperty("estado").GetString()));
+        Assert.Equal("invoice_accepted", await factory.WaitForWebhookResultAsync("facturacion", "invoice.accepted:" + transactionId));
+
+        record = factory.SuiteCrm.Record("LP_LP_FacturacionElectronica", invoiceId)!["attributes"]!;
+        Assert.Equal("Aceptada_DIAN", (string)record["estado_dian_c"]!);
+        Assert.Matches("^[0-9a-f]{96}$", (string)record["cufe_c"]!);
+        Assert.Equal(1, (int)factory.SuiteCrm.Record("LP_LP_Ventas", saleId)!["attributes"]!["facturada_electronicamente_c"]!);
+        Assert.Contains(factory.SuiteCrm.Calls, c => c.Method == "PATCH" && c.Token == FakeSuiteCrm.ServiceToken && c.Body!.Contains("Aceptada_DIAN", StringComparison.Ordinal));
+
+        var replay = await Invoice(saleId, Customer("Cliente PENDIENTE SAS")); // la app pide la factura ya emitida
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        Assert.Equal("aceptada", (await replay.JsonAsync()).GetProperty("estado").GetString());
+    }
+
+    [Fact]
+    public async Task Unsigned_invoicing_notifications_are_rejected()
+    {
+        var response = await factory.SendWebhookAsync(InvoicingWebhookUrl, "invoicing/webhook-secret", "invoice.accepted", "sim-fe-falsa", secret: "otro-secreto");
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal("webhook_rejected", await response.CodeAsync());
+        Assert.Null(await factory.WebhookAsync("facturacion", "invoice.accepted:sim-fe-falsa"));
+    }
+
+    private const string InvoicingWebhookUrl = "/api/v1/webhooks/facturacion";
+
     private Task<HttpClient> Cashier() => factory.AsAsync("cajero@espiga");
 
     private async Task<string> PaidSaleAsync(long amountMinor)

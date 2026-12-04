@@ -1,4 +1,5 @@
 using ApiGatewayPay.Core.Domain.Loopa;
+using ApiGatewayPay.Core.Ports.Webhooks;
 
 namespace ApiGatewayPay.Core.Ports.Loopa;
 
@@ -18,6 +19,10 @@ public interface ILoopaInvoiceGateway
 
     /// <returns>null si no existe o es de otro comercio.</returns>
     Task<InvoiceRecord?> GetAsync(LoopaContext context, string invoiceId, CancellationToken ct);
+
+    /// <summary>Con la cuenta de servicio (aviso del proveedor, sin usuario).</summary>
+    /// <returns>null si ninguna factura, o más de una, tiene ese id de transacción.</returns>
+    Task<InvoiceReference?> FindByProviderTransactionAsync(string transactionId, CancellationToken ct);
 }
 
 /// <summary>Proveedor tecnológico de facturación electrónica ante la DIAN (documento técnico §4.2.5 y §5.3).</summary>
@@ -30,6 +35,14 @@ public interface ILoopaInvoicingProvider
     /// mismo resultado en lugar de emitir otra factura.
     /// </summary>
     Task<InvoiceSubmission> SubmitAsync(LoopaContext context, ElectronicInvoice invoice, CancellationToken ct);
+
+    /// <summary>Consulta autenticada del resultado de una factura. Es la fuente de verdad: el aviso solo la dispara.</summary>
+    /// <returns>null si el proveedor no conoce esa transacción.</returns>
+    Task<InvoiceSubmission?> GetSubmissionAsync(string commerceId, string transactionId, CancellationToken ct);
+
+    /// <summary>Verifica la autenticidad del aviso (firma, timestamp, nonce) y lo interpreta.</summary>
+    /// <exception cref="WebhookVerificationException">Aviso no auténtico o mal formado.</exception>
+    Task<InvoiceNotification> VerifyAndParseWebhookAsync(WebhookEnvelope envelope, CancellationToken ct);
 }
 
 public enum InvoiceReservationStatus

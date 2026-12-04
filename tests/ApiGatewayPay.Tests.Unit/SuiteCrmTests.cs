@@ -225,7 +225,7 @@ public class SuiteCrmClientTests
 
         Assert.Equal("p1", Assert.Single(page.Items).Id);
         Assert.Equal((3, true), (page.TotalPages, page.HasNext));
-        Assert.Contains("filter[slug_url_c][operator]=eq&filter[slug_url_c][value]=panaderia-la-espiga", http.Requests[0].Uri);
+        Assert.Contains("filter[slug_url_c][eq]=panaderia-la-espiga", http.Requests[0].Uri); // sintaxis que acepta SuiteCRM V8 (por defecto)
     }
 
     [Fact]
@@ -405,6 +405,39 @@ public class SuiteCrmTokenTests
     private static SuiteCrmTokenClient TokenClient(SuiteCrmHttpFake http, TimeProvider? time = null) =>
         new(new SingleHandlerFactory(http), new StaticMonitor<LoopaOptions>(SuiteCrmClientTests.Options()),
             new DictionarySecrets(new() { ["suitecrm/service-client-secret"] = "s3cr3t" }), time ?? TimeProvider.System);
+}
+
+public class JsonApiTypeTests
+{
+    [Theory]
+    [InlineData("Accounts", "Accounts", true)]
+    [InlineData("Account", "Accounts", true)]          // SuiteCRM V8 responde el nombre del objeto (singular)
+    [InlineData("Case", "Cases", true)]
+    [InlineData("Contact", "Contacts", true)]
+    [InlineData("LP_LP_Ventas", "LP_LP_Ventas", true)]
+    [InlineData("Contact", "Accounts", false)]         // otro módulo sigue siendo un error de contrato
+    [InlineData("Accountss", "Accounts", false)]
+    public void Record_type_accepts_the_module_name_or_its_singular_object_name(string actual, string module, bool expected) =>
+        Assert.Equal(expected, JsonApi.IsExpectedType(actual, module));
+
+    [Fact]
+    public void A_singular_type_is_read_as_the_requested_module()
+    {
+        using var document = JsonDocument.Parse("""{"data":{"type":"Account","id":"acc-1","attributes":{"name":"La Espiga"}}}""");
+        var record = JsonApi.ReadResource(document.RootElement, "Accounts");
+        Assert.Equal(("Accounts", "acc-1", "La Espiga"), (record.Type, record.Id, record.GetString("name")));
+    }
+
+    [Theory]
+    [InlineData("""{"errors":{"status":400,"title":"Bad Request","detail":"Filter field account_id_c in AOS_Products module is not found"}}""",
+        "Bad Request: Filter field account_id_c in AOS_Products module is not found")] // forma de SuiteCRM V8
+    [InlineData("""{"errors":[{"title":"Access Denied"}]}""", "Access Denied")]
+    [InlineData("""{"meta":{}}""", null)]
+    public void The_log_keeps_the_reason_suitecrm_gives_for_a_rejection(string json, string? expected)
+    {
+        using var document = JsonDocument.Parse(json);
+        Assert.Equal(expected, JsonApi.TryReadError(document.RootElement));
+    }
 }
 
 public class SuiteCrmWiringTests

@@ -67,7 +67,7 @@ public class EmvQrTests
 
 public class LoopaSaleServiceTests
 {
-    private static readonly LoopaContext Context = new(Guid.NewGuid(), "u-cajero", "acc-1", "sg-1", "cajero");
+    private static readonly LoopaContext Context = new(Guid.NewGuid(), "u-cajero", "acc-1");
     private const string Key = "0123456789abcdef0123";
 
     private readonly FakeSales _sales = new();
@@ -149,6 +149,19 @@ public class LoopaSaleServiceTests
         _sales.ExistingSaleId = "venta-sin-respuesta";
         await Assert.ThrowsAsync<AppException>(() => Service().CreateAsync(Context, Cash(), default));
         Assert.Contains("void:venta-sin-respuesta", _sales.Calls);
+    }
+
+    [Fact]
+    public async Task A_creation_rejected_by_suitecrm_frees_the_key_without_looking_for_the_sale()
+    {
+        _sales.FailOn = "create";
+        _sales.Reject = true;
+        _sales.FailFind = true; // como en la prueba de humo: la búsqueda por clave también la rechazaba SuiteCRM
+        var ex = await Assert.ThrowsAsync<AppException>(() => Service().CreateAsync(Context, Cash(), default));
+
+        Assert.Equal("backend_rejected", ex.Code);
+        Assert.Null(_requests.Status(Key)); // liberada: no queda en revisión una venta que nunca existió
+        Assert.Empty(_alerts.Sent);
     }
 
     [Fact]
@@ -280,8 +293,12 @@ public class LoopaSaleServiceTests
         public bool FailVoid { get; set; }
         public string? ExistingSaleId { get; set; }
         public SaleState? State { get; set; }
+        /// <summary>El paso que falla lo rechaza el backend (respondió) en lugar de quedar sin respuesta.</summary>
+        public bool Reject { get; set; }
+        public bool FailFind { get; set; }
 
-        public Task<string?> FindSaleIdAsync(LoopaContext context, string idempotencyKey, CancellationToken ct) => Task.FromResult(ExistingSaleId);
+        public Task<string?> FindSaleIdAsync(LoopaContext context, string idempotencyKey, CancellationToken ct) =>
+            FailFind ? throw AppException.BusinessRule("backend_rejected", "Filtro rechazado.") : Task.FromResult(ExistingSaleId);
 
         public async Task<string> CreateSaleAsync(LoopaContext context, SaleDraft draft, CancellationToken ct)
         {
@@ -315,7 +332,8 @@ public class LoopaSaleServiceTests
         private Task Step(string name)
         {
             Calls.Add(name);
-            return FailOn == name ? throw new BackendUnavailableException($"{name} falló") : Task.CompletedTask;
+            if (FailOn != name) return Task.CompletedTask;
+            throw Reject ? AppException.BusinessRule("backend_rejected", $"{name} rechazado.") : new BackendUnavailableException($"{name} falló");
         }
     }
 

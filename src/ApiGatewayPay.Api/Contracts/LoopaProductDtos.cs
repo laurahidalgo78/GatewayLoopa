@@ -29,14 +29,15 @@ public sealed record ProductoRequest
     [Required, RegularExpression("^(bien|servicio)$")] public string Tipo { get; init; } = default!;
     [Required, Range(0, 99_999_999_999_999)] public long? PrecioMinor { get; init; }
     [Range(0, 99_999_999_999_999)] public long? CostoMinor { get; init; }
-    [Required, Range(typeof(decimal), "0", "100", ParseLimitsInInvariantCulture = true, ConvertValueInInvariantCulture = true)]
-    public decimal? PorcentajeIva { get; init; }
+    /// <summary>Impuesto del producto (IVA/INC, 0-100). Opcional, 0 si no se envía: mientras SuiteCRM no tenga el campo, solo se acepta 0.</summary>
+    [Range(typeof(decimal), "0", "100", ParseLimitsInInvariantCulture = true, ConvertValueInInvariantCulture = true)]
+    public decimal PorcentajeIva { get; init; }
     [Range(0, 999_999_999)] public long? Stock { get; init; }
     public bool ControlaStock { get; init; }
     public bool Activo { get; init; } = true;
 
     public ProductDraft ToDraft() => new(Nombre.Trim(), string.IsNullOrWhiteSpace(Sku) ? null : Sku.Trim(),
-        Tipo == ProductTypes.Service ? ProductType.Service : ProductType.Good, PrecioMinor!.Value, CostoMinor, PorcentajeIva!.Value,
+        Tipo == ProductTypes.Service ? ProductType.Service : ProductType.Good, PrecioMinor!.Value, CostoMinor, PorcentajeIva,
         Stock, ControlaStock, Activo);
 }
 
@@ -45,8 +46,9 @@ public sealed record ProductoResponse(
     string Id, string Nombre, string? Sku, string? Tipo, long? PrecioMinor, long? CostoMinor, decimal PorcentajeIva,
     long? Stock, bool ControlaStock, bool Activo)
 {
-    public static ProductoResponse From(Product p, bool includeCost) => new(p.Id, p.Name, p.Sku, ProductTypes.ToApi(p.Type), p.PriceMinor,
-        includeCost ? p.CostMinor : null, p.TaxPercentage, p.Stock, p.TracksStock, p.Active);
+    /// <summary>El costo se muestra siempre: si un usuario no debe verlo, lo restringe SuiteCRM.</summary>
+    public static ProductoResponse From(Product p) => new(p.Id, p.Name, p.Sku, ProductTypes.ToApi(p.Type), p.PriceMinor,
+        p.CostMinor, p.TaxPercentage, p.Stock, p.TracksStock, p.Active);
 }
 
 public sealed record ProductosResponse(IReadOnlyList<ProductoResponse> Items, int Pagina, bool HaySiguiente, int? TotalPaginas);

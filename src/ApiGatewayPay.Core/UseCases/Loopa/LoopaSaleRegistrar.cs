@@ -109,7 +109,7 @@ public sealed class LoopaSaleRegistrar(
         {
             await CompensateAsync(context, draft.IdempotencyKey, saleId, charge, ex);
             // Un rechazo de negocio del backend se informa tal cual; cualquier otro fallo, como no registrada.
-            if (ex is AppException { Kind: ErrorKind.BusinessRule or ErrorKind.Validation or ErrorKind.Forbidden }) throw;
+            if (IsRejection(ex)) throw;
             throw AppException.Unavailable("sale_not_registered", "La venta no se registró. Reintente con la misma Idempotency-Key.");
         }
     }
@@ -126,8 +126,8 @@ public sealed class LoopaSaleRegistrar(
         try
         {
             if (charge is not null) await qrProvider.CancelChargeAsync(context, charge.ChargeId, ct);
-            // Si la creación no respondió, la venta pudo quedar creada: se busca por su clave.
-            saleId ??= await sales.FindSaleIdAsync(context, key, ct);
+            // Si la creación no respondió, la venta pudo quedar creada: se busca por su clave. Si el backend la rechazó, no existe.
+            if (saleId is null && !IsRejection(cause)) saleId = await sales.FindSaleIdAsync(context, key, ct);
             if (saleId is not null) await sales.VoidAsync(context, saleId, ct);
             await requests.ReleaseAsync(context.CommerceId, key, ct);
             logger.LogWarning(cause, "Venta no registrada en el comercio {CommerceId}; se compensó (venta {SaleId})", context.CommerceId, saleId);
@@ -157,6 +157,9 @@ public sealed class LoopaSaleRegistrar(
         new Alert(AlertSeverity.High, "loopa_sale_needs_review", "Venta incompleta en SuiteCRM: requiere revisión manual.",
             new Dictionary<string, string> { ["commerce"] = context.CommerceId, ["sale"] = saleId ?? "desconocida" }),
         CancellationToken.None);
+
+    /// <summary>El backend respondió y rechazó la operación: no quedó nada escrito por ella.</summary>
+    private static bool IsRejection(Exception ex) => ex is AppException { Kind: ErrorKind.BusinessRule or ErrorKind.Validation or ErrorKind.Forbidden };
 
     private static AppException NeedsReview() =>
         AppException.Conflict("sale_needs_review", "La venta con esta Idempotency-Key quedó incompleta y está en revisión.");

@@ -12,7 +12,7 @@ public class EnvironmentGuardTests
     {
         ["Platform:Environment"] = "Production",
         ["Secrets:Provider"] = "Vault",
-        ["Persistence:Provider"] = "SqlServer",
+        ["Redis:ConnectionStringSecretName"] = "redis/connection-string",
         ["Security:RequireHttps"] = "true",
         ["Auth:Loopa:Issuer"] = "https://api.loopa.co",
         ["Auth:Loopa:SigningKeySecretName"] = "auth/loopa-signing-key",
@@ -25,8 +25,8 @@ public class EnvironmentGuardTests
 
     [Theory]
     [InlineData("Secrets:Provider", "Config")]
-    [InlineData("Persistence:Provider", "Sqlite")]
-    [InlineData("Persistence:AutoCreateSchema", "true")]
+    [InlineData("Redis:Provider", "InMemory")]  // se perderían sesiones, idempotencia y numeración DIAN al reiniciar
+    [InlineData("Redis:ConnectionStringSecretName", "")]  // la contraseña de Redis no va en la configuración
     [InlineData("Security:RequireHttps", "false")]
     [InlineData("Auth:Loopa:SigningKeySecretName", "")]  // clave efímera
     [InlineData("Auth:Loopa:Issuer", "http://api.loopa.co")]

@@ -12,37 +12,27 @@ using Microsoft.Extensions.Options;
 namespace ApiGatewayPay.Core.UseCases.Loopa;
 
 /// <summary>
-/// Ingesta del webhook de la pasarela (documento técnico §5.1, POST /api/v1/webhooks/openpay): verificar → anti-replay
-/// (nonce) → deduplicar por evento y transaction.id → guardar en la bandeja → encolar. Responde rápido: el pago se aplica
-/// en segundo plano.
+/// Gestor de webhooks (documento técnico §3.1): anti-replay (nonce) → deduplicar por evento → guardar en la bandeja y encolar
+/// en la misma transacción. Responde rápido: el efecto se aplica en segundo plano. Común a la pasarela y al proveedor de
+/// facturación; cada uno verifica antes la firma con su propio secreto.
 /// </summary>
-public sealed class LoopaPaymentWebhookService(
-    ILoopaQrPaymentProvider provider,
-    IWebhookInbox inbox,
-    IJobQueue jobs,
-    IUnitOfWork uow,
-    IOptionsMonitor<FeatureFlags> features,
-    TimeProvider time)
+public sealed class WebhookIngestion(IWebhookInbox inbox, IJobQueue jobs, IUnitOfWork uow, TimeProvider time)
 {
-    public const string Provider = "openpay";
     private static readonly TimeSpan NonceWindow = TimeSpan.FromMinutes(10);
 
-    public async Task<WebhookIngestResult> IngestAsync(WebhookEnvelope envelope, CancellationToken ct)
+    /// <param name="reference">Recurso al que se refiere el evento (cargo de Openpay o transacción del proveedor de facturación).</param>
+    public async Task<WebhookIngestResult> IngestAsync(
+        string provider, string eventId, string eventType, string nonce, string? reference, string jobType, CancellationToken ct)
     {
-        if (!features.CurrentValue.Webhooks) throw AppException.Unavailable("webhooks_disabled", "Webhooks deshabilitados.");
-        if (!provider.IsAvailable) throw AppException.Unavailable("payments_unavailable", "No hay pasarela de pagos configurada.");
-
-        var notification = await provider.VerifyAndParseWebhookAsync(envelope, ct); // lanza WebhookVerificationException
-        if (!await inbox.TryRegisterNonceAsync(Provider, notification.Nonce, time.GetUtcNow().UtcDateTime + NonceWindow, ct))
+        if (!await inbox.TryRegisterNonceAsync(provider, nonce, time.GetUtcNow().UtcDateTime + NonceWindow, ct))
             throw new WebhookVerificationException("replayed_nonce");
 
         // Un reenvío legítimo trae el mismo evento con otro nonce: se acepta sin reprocesar.
-        if (await inbox.ExistsAsync(Provider, notification.EventId, ct)) return WebhookIngestResult.Duplicate;
+        if (await inbox.ExistsAsync(provider, eventId, ct)) return WebhookIngestResult.Duplicate;
 
-        var item = new WebhookInboxItem(Guid.CreateVersion7(), Provider, notification.EventId, notification.EventType,
-            notification.ChargeId, time.GetUtcNow().UtcDateTime);
+        var item = new WebhookInboxItem(Guid.CreateVersion7(), provider, eventId, eventType, reference, time.GetUtcNow().UtcDateTime);
         inbox.Add(item);
-        jobs.Enqueue(JobTypes.ProcessLoopaPaymentWebhook, new WebhookJob(item.Id));
+        jobs.Enqueue(jobType, new WebhookJob(item.Id));
         try
         {
             await uow.SaveChangesAsync(ct);
@@ -55,17 +45,33 @@ public sealed class LoopaPaymentWebhookService(
     }
 }
 
+/// <summary>Ingesta del webhook de la pasarela (documento técnico §5.1, POST /api/v1/webhooks/openpay).</summary>
+public sealed class LoopaPaymentWebhookService(ILoopaQrPaymentProvider provider, WebhookIngestion ingestion, IOptionsMonitor<FeatureFlags> features)
+{
+    public const string Provider = "openpay";
+
+    public async Task<WebhookIngestResult> IngestAsync(WebhookEnvelope envelope, CancellationToken ct)
+    {
+        if (!features.CurrentValue.Webhooks) throw AppException.Unavailable("webhooks_disabled", "Webhooks deshabilitados.");
+        if (!provider.IsAvailable) throw AppException.Unavailable("payments_unavailable", "No hay pasarela de pagos configurada.");
+
+        var n = await provider.VerifyAndParseWebhookAsync(envelope, ct); // lanza WebhookVerificationException
+        return await ingestion.IngestAsync(Provider, n.EventId, n.EventType, n.Nonce, n.ChargeId, JobTypes.ProcessLoopaPaymentWebhook, ct);
+    }
+}
+
 /// <summary>
 /// Aplica un pago confirmado (documento técnico §5.1, paso 7): la venta pasa a Pagado, se crea su Ingreso en LP_Pagos con
-/// la comisión de la pasarela y se descuenta el inventario. El webhook solo dispara el proceso: el estado se toma de una
-/// consulta autenticada a la pasarela, así un webhook falsificado no puede marcar una venta como pagada.
-/// Idempotente: un reintento no duplica el ingreso.
+/// la comisión de la pasarela, se descuenta el inventario y se avisa en tiempo real a las apps del comercio. El webhook solo
+/// dispara el proceso: el estado se toma de una consulta autenticada a la pasarela, así un webhook falsificado no puede
+/// marcar una venta como pagada. Idempotente: un reintento no duplica el ingreso.
 /// </summary>
 public sealed class LoopaPaymentConfirmationService(
     ILoopaSalesGateway sales,
     ILoopaQrPaymentProvider provider,
     ILoopaCommerceGateway commerce,
     IAlertNotifier alerts,
+    ILoopaEventPublisher events,
     TimeProvider time,
     ILogger<LoopaPaymentConfirmationService> logger)
 {
@@ -112,6 +118,8 @@ public sealed class LoopaPaymentConfirmationService(
                 new IncomeRecord(state.Code, SalePaymentMethod.QrBreB, total, charge.FeeMinor, reference, time.GetUtcNow().UtcDateTime), ct);
         await sales.MarkPaidAsync(context, sale.SaleId, ct);
         await TryDecrementStockAsync(context, sale.SaleId, ct);
+        await events.PublishAsync(LoopaEvent.Create(LoopaEventTypes.SalePaid, sale.CommerceId, time.GetUtcNow().UtcDateTime,
+            new Dictionary<string, object?> { ["ventaId"] = sale.SaleId, ["codigo"] = state.Code, ["estado"] = "pagado", ["totalMinor"] = total }), ct);
         return "sale_paid";
     }
 

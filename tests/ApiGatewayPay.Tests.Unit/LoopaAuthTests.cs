@@ -18,17 +18,15 @@ namespace ApiGatewayPay.Tests.Unit;
 public class LoopaLoginServiceTests
 {
     private static readonly LoopaCommerce Espiga = new("acc-espiga", "Panadería La Espiga", "sg-espiga", "Activo");
-    private static readonly LoopaCommerce Otra = new("acc-otra", "Otra Tienda", "sg-otra", "Activo");
 
     [Fact]
-    public async Task Cajero_with_one_commerce_gets_a_session_with_the_profile_scopes()
+    public async Task Valid_credentials_and_a_commerce_the_user_can_see_open_a_session()
     {
         var sessions = new InMemoryLoopaSessions();
-        var session = await Service(new FakeIdentity(["Cajero / Vendedor POS"], [Espiga]), sessions).LoginAsync("cajero", "ok", null, TimeSpan.FromHours(8), default);
+        var session = await Service(new FakeIdentity(Espiga), sessions).LoginAsync("cajero", "ok", "acc-espiga", TimeSpan.FromHours(8), default);
 
         Assert.NotNull(session);
-        Assert.Equal(("u-1", "acc-espiga", "sg-espiga", "cajero"), (session.UserId, session.CommerceId, session.SecurityGroupId, session.Role));
-        Assert.Equal(new[] { "ventas:read", "ventas:write" }, session.Scopes);
+        Assert.Equal(("u-1", "acc-espiga", "sg-espiga"), (session.UserId, session.CommerceId, session.SecurityGroupId));
         Assert.Equal("cred-u-1", (await sessions.GetCredentialAsync(session.Id, default))!.Value);
     }
 
@@ -36,126 +34,80 @@ public class LoopaLoginServiceTests
     public async Task Invalid_credentials_return_null_and_open_no_session()
     {
         var sessions = new InMemoryLoopaSessions();
-        Assert.Null(await Service(new FakeIdentity(["Cajero / Vendedor POS"], [Espiga]) { Rejects = true }, sessions)
-            .LoginAsync("cajero", "mala", null, TimeSpan.FromHours(8), default));
+        Assert.Null(await Service(new FakeIdentity(Espiga) { Rejects = true }, sessions).LoginAsync("cajero", "mala", "acc-espiga", TimeSpan.FromHours(8), default));
         Assert.Empty(sessions.All);
     }
 
     [Fact]
-    public async Task Users_without_a_loopa_profile_are_rejected()
+    public async Task A_commerce_the_backend_does_not_show_to_the_user_is_forbidden_and_opens_no_session()
     {
+        var sessions = new InMemoryLoopaSessions();
         var ex = await Assert.ThrowsAsync<AppException>(() =>
-            Service(new FakeIdentity(["Ventas Generales"], [Espiga])).LoginAsync("x", "ok", null, TimeSpan.FromHours(8), default));
-        Assert.Equal((ErrorKind.Forbidden, "loopa_profile_required"), (ex.Kind, ex.Code));
+            Service(new FakeIdentity(Espiga), sessions).LoginAsync("cajero", "ok", "acc-otra", TimeSpan.FromHours(8), default));
+        Assert.Equal((ErrorKind.Forbidden, "commerce_not_allowed"), (ex.Kind, ex.Code));
+        Assert.Empty(sessions.All);
     }
 
     [Fact]
-    public async Task Profiles_are_matched_by_acl_role_name_and_their_scopes_combined()
+    public async Task A_commerce_without_security_group_is_accepted()
     {
-        var session = await Service(new FakeIdentity([" cajero / vendedor pos ", "Contador / Auxiliar Facturación"], [Espiga]))
-            .LoginAsync("x", "ok", null, TimeSpan.FromHours(8), default);
-        Assert.Equal("contador", session!.Role); // precedencia: orden de Loopa:Access:Roles
-        Assert.Equal(new[] { "facturacion:emitir", "pagos:read", "ventas:read", "ventas:write" }, session.Scopes);
-    }
-
-    [Theory]
-    [InlineData(0, null, "commerce_not_assigned")]
-    [InlineData(2, null, "commerce_required")]
-    [InlineData(2, "acc-desconocido", "commerce_not_allowed")]
-    public async Task Commerce_must_be_unambiguous_and_belong_to_the_user(int commerces, string? requested, string code)
-    {
-        var identity = new FakeIdentity(["Cajero / Vendedor POS"], new[] { Espiga, Otra }.Take(commerces).ToList());
-        var ex = await Assert.ThrowsAsync<AppException>(() => Service(identity).LoginAsync("x", "ok", requested, TimeSpan.FromHours(8), default));
-        Assert.Equal(code, ex.Code);
-    }
-
-    [Fact]
-    public async Task A_user_with_several_commerces_chooses_one_of_them()
-    {
-        var session = await Service(new FakeIdentity(["Cajero / Vendedor POS"], [Espiga, Otra])).LoginAsync("x", "ok", "acc-otra", TimeSpan.FromHours(8), default);
-        Assert.Equal(("acc-otra", "sg-otra"), (session!.CommerceId, session.SecurityGroupId));
-    }
-
-    [Fact]
-    public async Task Super_admin_can_operate_any_existing_commerce()
-    {
-        var identity = new FakeIdentity(["SuperAdmin Loopa"], []) { AnyCommerce = Otra };
-        var session = await Service(identity).LoginAsync("admin", "ok", "acc-otra", TimeSpan.FromHours(8), default);
-        Assert.Equal(("acc-otra", "super_admin"), (session!.CommerceId, session.Role));
+        var session = await Service(new FakeIdentity(Espiga with { SecurityGroupId = null })).LoginAsync("x", "ok", "acc-espiga", TimeSpan.FromHours(8), default);
+        Assert.Equal(("acc-espiga", null), (session!.CommerceId, session.SecurityGroupId));
     }
 
     private static LoopaLoginService Service(FakeIdentity identity, InMemoryLoopaSessions? sessions = null) =>
-        new(identity, sessions ?? new InMemoryLoopaSessions(), new StaticMonitor<LoopaAccessOptions>(new LoopaAccessOptions
-        {
-            Roles =
-            [
-                new() { Key = "super_admin", AclRoleName = "SuperAdmin Loopa", AllCommerces = true, Scopes = ["comercio:read"] },
-                new() { Key = "contador", AclRoleName = "Contador / Auxiliar Facturación", Scopes = ["ventas:read", "pagos:read", "facturacion:emitir"] },
-                new() { Key = "cajero", AclRoleName = "Cajero / Vendedor POS", Scopes = ["ventas:write", "ventas:read"] },
-            ],
-        }), TimeProvider.System);
+        new(identity, sessions ?? new InMemoryLoopaSessions(), TimeProvider.System);
 
-    private sealed class FakeIdentity(IReadOnlyList<string> aclRoles, IReadOnlyList<LoopaCommerce> commerces) : ILoopaIdentityGateway
+    /// <summary>El backend solo "muestra" al usuario el comercio indicado; cualquier otro id no existe para él.</summary>
+    private sealed class FakeIdentity(LoopaCommerce visible) : ILoopaIdentityGateway
     {
         public bool Rejects { get; init; }
-        public LoopaCommerce? AnyCommerce { get; init; }
 
-        public Task<LoopaSignIn?> SignInAsync(string username, string password, CancellationToken ct) =>
-            Task.FromResult(Rejects ? null : new LoopaSignIn(new LoopaUser("u-1", [new LoopaSecurityGroup("sg-espiga", "SG_COMERCIO_900123456")], aclRoles), "cred-u-1"));
-
-        public Task<IReadOnlyList<LoopaCommerce>> FindCommercesAsync(IReadOnlyList<LoopaSecurityGroup> groups, CancellationToken ct) => Task.FromResult(commerces);
-
-        public Task<LoopaCommerce?> GetCommerceAsync(string commerceId, CancellationToken ct) =>
-            Task.FromResult(AnyCommerce?.Id == commerceId ? AnyCommerce : null);
+        public Task<LoopaSignIn?> SignInAsync(string username, string password, string commerceId, CancellationToken ct) =>
+            Task.FromResult(Rejects ? null : new LoopaSignIn("u-1", visible.Id == commerceId ? visible : null, "cred-u-1"));
     }
 }
 
 public class SuiteCrmIdentityGatewayTests
 {
     [Fact]
-    public async Task Sign_in_reads_groups_and_roles_from_the_native_relationships_with_the_service_account()
+    public async Task Sign_in_validates_the_password_and_reads_the_commerce_with_the_user_token()
     {
         var crm = new FakeCrm();
-        var signIn = await Gateway(crm).SignInAsync("cajero@espiga", FakeCrm.Password, default);
+        var signIn = await Gateway(crm).SignInAsync("cajero@espiga", FakeCrm.Password, "acc-espiga", default);
 
         Assert.NotNull(signIn);
-        Assert.Equal("u-cajero", signIn.User.UserId);
-        Assert.Equal(new LoopaSecurityGroup("sg-espiga", "SG_COMERCIO_900123456"), Assert.Single(signIn.User.SecurityGroups));
-        Assert.Equal("Cajero / Vendedor POS", Assert.Single(signIn.User.AclRoles)); // la relación no trae el nombre: se lee ACLRoles/{id}
-        Assert.All(crm.Http.Requests.Where(r => r.Uri.Contains("/Api/V8/", StringComparison.Ordinal)), r => Assert.Equal("Bearer svc-token", r.Authorization));
-        Assert.Contains(crm.Http.Requests, r => r.Uri.EndsWith("/Api/V8/module/Users/u-cajero/relationships/SecurityGroups", StringComparison.Ordinal));
-        Assert.Contains(crm.Http.Requests, r => r.Uri.EndsWith("/Api/V8/module/Users/u-cajero/relationships/aclroles", StringComparison.Ordinal));
+        Assert.Equal("u-cajero", signIn.UserId);
+        Assert.Equal(new LoopaCommerce("acc-espiga", "Comercio acc-espiga", "sg-espiga", "Activo"), signIn.Commerce);
+        // Ni roles ni grupos: el comercio se pide con el token del usuario y SuiteCRM decide si se lo muestra.
+        var api = Assert.Single(crm.Http.Requests, r => r.Uri.Contains("/Api/V8/", StringComparison.Ordinal));
+        Assert.EndsWith("/Api/V8/module/Accounts/acc-espiga", api.Uri, StringComparison.Ordinal);
+        Assert.Equal("Bearer " + FakeCrm.UserToken("u-cajero"), api.Authorization);
         Assert.DoesNotContain(FakeCrm.UserToken("u-cajero"), signIn.BackendCredential, StringComparison.Ordinal); // credencial cifrada
+    }
+
+    [Theory]
+    [InlineData("acc-restringido")] // SuiteCRM responde 403
+    [InlineData("acc-inexistente")] // SuiteCRM responde 404
+    public async Task A_commerce_suitecrm_does_not_show_to_the_user_yields_no_commerce(string commerceId)
+    {
+        var signIn = await Gateway(new FakeCrm()).SignInAsync("cajero@espiga", FakeCrm.Password, commerceId, default);
+        Assert.NotNull(signIn);
+        Assert.Null(signIn.Commerce);
     }
 
     [Fact]
     public async Task Rejected_password_returns_null()
     {
-        Assert.Null(await Gateway(new FakeCrm()).SignInAsync("cajero@espiga", "incorrecta", default));
+        Assert.Null(await Gateway(new FakeCrm()).SignInAsync("cajero@espiga", "incorrecta", "acc-espiga", default));
     }
 
     [Fact]
     public async Task Access_token_without_subject_is_a_contract_violation()
     {
         var crm = new FakeCrm { UserTokenOverride = "token-opaco" };
-        await Assert.ThrowsAsync<SuiteCrmContractException>(() => Gateway(crm).SignInAsync("cajero@espiga", FakeCrm.Password, default));
+        await Assert.ThrowsAsync<SuiteCrmContractException>(() => Gateway(crm).SignInAsync("cajero@espiga", FakeCrm.Password, "acc-espiga", default));
     }
-
-    [Fact]
-    public async Task Commerce_is_found_by_security_group_id_or_by_its_name()
-    {
-        var crm = new FakeCrm();
-        var commerces = await Gateway(crm).FindCommercesAsync(
-            [new LoopaSecurityGroup("sg-espiga", "SG_COMERCIO_900123456"), new LoopaSecurityGroup("sg-nombre", "SG_COMERCIO_800111222"),
-             new LoopaSecurityGroup("sg-soporte", "Soporte Loopa")], default);
-
-        Assert.Equal(new[] { ("acc-espiga", "sg-espiga"), ("acc-nombre", "sg-nombre") }, commerces.Select(c => (c.Id, c.SecurityGroupId)));
-        Assert.Equal("Activo", commerces[0].Status);
-    }
-
-    [Fact]
-    public async Task A_security_group_shared_by_two_commerces_is_ignored() =>
-        Assert.Empty(await Gateway(new FakeCrm()).FindCommercesAsync([new LoopaSecurityGroup("sg-compartido", "SG_COMPARTIDO")], default));
 
     [Theory]
     [InlineData("eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1LTEiLCJzY29wZXMiOltdfQ.firma", "u-1")]
@@ -178,8 +130,7 @@ public class SuiteCrmIdentityGatewayTests
         Assert.All(grants, g => Assert.False(g.Retryable));
     }
 
-    private static SuiteCrmIdentityGateway Gateway(FakeCrm crm) =>
-        new(crm.TokenClient(), crm.Factory(), new FakeProtector(), NullLogger<SuiteCrmIdentityGateway>.Instance);
+    private static SuiteCrmIdentityGateway Gateway(FakeCrm crm) => new(crm.TokenClient(), crm.Factory(), new FakeProtector());
 }
 
 public class UserSessionTokenSourceTests
@@ -251,7 +202,7 @@ public class UserSessionTokenSourceTests
     private static async Task<(UserSessionTokenSource Source, InMemoryLoopaSessions Sessions, Guid Id)> Source(FakeCrm crm, TimeSpan renewIn)
     {
         var sessions = new InMemoryLoopaSessions();
-        var session = new LoopaSession(Guid.NewGuid(), "u-cajero", "acc-espiga", "sg-espiga", "cajero", ["ventas:read"], DateTime.UtcNow.AddHours(1));
+        var session = new LoopaSession(Guid.NewGuid(), "u-cajero", "acc-espiga", "sg-espiga", DateTime.UtcNow.AddHours(1));
         await sessions.CreateAsync(session, Protect("access-0", "refresh-0", renewIn), default);
         return (new UserSessionTokenSource(session.Id, sessions, crm.TokenClient(), new FakeProtector(), TimeProvider.System), sessions, session.Id);
     }
@@ -260,35 +211,9 @@ public class UserSessionTokenSourceTests
         SuiteCrmUserCredential.ProtectAsync(new FakeProtector(), new SuiteCrmToken(access, DateTimeOffset.UtcNow + renewIn, refresh), default).AsTask().GetAwaiter().GetResult();
 }
 
-public class LoopaConfigurationTests
-{
-    [Fact]
-    public void Default_profiles_only_use_known_scopes() =>
-        LoopaAuthConfiguration.EnsureValid(new ConfigurationBuilder()
-            .AddJsonFile(Path.Combine(AppContext.BaseDirectory, "appsettings.json")).Build());
-
-    [Theory]
-    [InlineData("Loopa:Access:Roles:0:Scopes:0", "payments:write")]
-    [InlineData("Loopa:Access:Roles:1:Key", "super_admin")]
-    [InlineData("Loopa:Access:Roles:0:Key", "Super Admin")]
-    public void Invalid_profiles_stop_the_startup(string key, string value)
-    {
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["Loopa:Access:Roles:0:Key"] = "super_admin",
-            ["Loopa:Access:Roles:0:AclRoleName"] = "SuperAdmin Loopa",
-            ["Loopa:Access:Roles:0:Scopes:0"] = "ventas:read",
-            ["Loopa:Access:Roles:1:Key"] = "cajero",
-            ["Loopa:Access:Roles:1:AclRoleName"] = "Cajero / Vendedor POS",
-            [key] = value,
-        }).Build();
-        Assert.Throws<InvalidOperationException>(() => LoopaAuthConfiguration.EnsureValid(config));
-    }
-}
-
 /// <summary>
-/// SuiteCRM simulado para identidad: grants OAuth2, relaciones nativas Users → SecurityGroups / ACLRoles y Accounts
-/// filtrados por security_group_id_c.
+/// SuiteCRM simulado para identidad: grants OAuth2 y Accounts por id (acc-espiga visible, acc-restringido prohibido por
+/// los permisos de SuiteCRM, cualquier otro inexistente).
 /// </summary>
 internal sealed class FakeCrm
 {
@@ -302,6 +227,8 @@ internal sealed class FakeCrm
     public string? UserTokenOverride { get; init; }
     /// <summary>porcentaje_iva_c del producto "prod-iva" (el otro producto no trae el atributo).</summary>
     public string ProductTax { get; init; } = "19.00";
+    /// <summary>Este SuiteCRM simulado sí tiene el campo de impuesto; vacío simula la instancia actual de Loopa, que no lo tiene.</summary>
+    public string ProductTaxField { get; init; } = "porcentaje_iva_c";
     public Action? OnRefresh { get; set; }
     private int _refreshes;
 
@@ -314,6 +241,7 @@ internal sealed class FakeCrm
     public SuiteCrmClientFactory Factory()
     {
         var options = Options();
+        options.SuiteCrm.ProductTaxField = ProductTaxField;
         var tokens = TokenClient();
         return new SuiteCrmClientFactory(new SingleHandlerFactory(Http), new SuiteCrmCatalog(options.SuiteCrm), new StaticMonitor<LoopaOptions>(options),
             new ServiceAccountTokenSource(tokens, TimeProvider.System), tokens, new FakeProtector(), TimeProvider.System, NullLogger<SuiteCrmClient>.Instance);
@@ -335,11 +263,9 @@ internal sealed class FakeCrm
         if (path == "/Api/access_token") return Token(JsonDocument.Parse(r.Body!).RootElement);
         return path switch
         {
-            "/Api/V8/module/Users/u-cajero/relationships/SecurityGroups" =>
-                Data("""[{"type":"SecurityGroups","id":"sg-espiga","attributes":{"name":"SG_COMERCIO_900123456"}}]"""),
-            "/Api/V8/module/Users/u-cajero/relationships/aclroles" => Data("""[{"type":"ACLRoles","id":"r-cajero"}]"""),
-            "/Api/V8/module/ACLRoles/r-cajero" => Data("""{"type":"ACLRoles","id":"r-cajero","attributes":{"name":"Cajero / Vendedor POS"}}"""),
-            "/Api/V8/module/Accounts" => Accounts(HttpUtility.ParseQueryString(new Uri(r.Uri).Query)["filter[security_group_id_c][value]"]),
+            "/Api/V8/module/Accounts/acc-espiga" => Data(
+                """{"type":"Accounts","id":"acc-espiga","attributes":{"name":"Comercio acc-espiga","security_group_id_c":"sg-espiga","estado_comercio_c":"Activo"}}"""),
+            "/Api/V8/module/Accounts/acc-restringido" => SuiteCrmClientTests.Json(HttpStatusCode.Forbidden, """{"errors":[{"status":403,"title":"Access Denied"}]}"""),
             "/Api/V8/module/AOS_Products" => Data($$$"""
                 [{"type":"AOS_Products","id":"prod-iva","attributes":{"name":"Café","price":"17500","activo_c":"1","account_id_c":"acc-espiga","porcentaje_iva_c":"{{{ProductTax}}}"}},
                  {"type":"AOS_Products","id":"prod-sin-iva","attributes":{"name":"Pan","price":"3000","activo_c":"1","account_id_c":"acc-espiga"}}]
@@ -360,19 +286,6 @@ internal sealed class FakeCrm
         if (RejectRefresh) return SuiteCrmClientTests.Json(HttpStatusCode.BadRequest, """{"error":"invalid_request"}""", "application/json");
         var n = Interlocked.Increment(ref _refreshes);
         return TokenResponse($"access-{n}", $"refresh-{n}");
-    }
-
-    private static HttpResponseMessage Accounts(string? securityGroup)
-    {
-        static string Account(string id, string sg) =>
-            $$$"""{"type":"Accounts","id":"{{{id}}}","attributes":{"name":"Comercio {{{id}}}","security_group_id_c":"{{{sg}}}","estado_comercio_c":"Activo"}}""";
-        return securityGroup switch
-        {
-            "sg-espiga" => Data($"[{Account("acc-espiga", "sg-espiga")}]"),
-            "SG_COMERCIO_800111222" => Data($"[{Account("acc-nombre", "SG_COMERCIO_800111222")}]"),
-            "sg-compartido" => Data($"[{Account("acc-a", "sg-compartido")},{Account("acc-b", "sg-compartido")}]"),
-            _ => Data("[]"),
-        };
     }
 
     private static HttpResponseMessage Data(string data) => SuiteCrmClientTests.Json(HttpStatusCode.OK, $$"""{"data":{{data}}}""");

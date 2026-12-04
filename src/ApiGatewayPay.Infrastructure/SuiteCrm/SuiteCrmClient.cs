@@ -147,8 +147,8 @@ public sealed class SuiteCrmClient(
     {
         if (response.IsSuccessStatusCode) return;
         var status = (int)response.StatusCode;
-        var title = await TryReadJsonAsync(response, ct, throwOnInvalid: false) is { } error ? JsonApi.TryReadErrorTitle(error) : null;
-        logger.LogWarning("SuiteCRM rechazó la petición: {Status} {Title}", status, title);
+        var reason = await TryReadJsonAsync(response, ct, throwOnInvalid: false) is { } error ? JsonApi.TryReadError(error) : null;
+        logger.LogWarning("SuiteCRM rechazó la petición: {Status} {Reason}", status, reason);
         throw response.StatusCode switch
         {
             HttpStatusCode.NotFound => AppException.NotFound("not_found", "Recurso no encontrado."),
@@ -201,12 +201,18 @@ public sealed class SuiteCrmClientFactory(
     TimeProvider time,
     ILogger<SuiteCrmClient> logger)
 {
+    /// <summary>Nombres reales de módulos, relaciones y campos configurables de esta instancia de SuiteCRM.</summary>
+    public SuiteCrmCatalog Catalog => catalog;
+
     /// <summary>Cuenta de servicio: solo flujos de sistema (webhooks, micrositio público, reintentos), con filtrado por comercio en el caso de uso.</summary>
     public ISuiteCrmClient ForService() => Create(serviceTokens);
 
     /// <summary>Usuario de la sesión: SuiteCRM aplica sus roles y grupos de seguridad además del filtrado del gateway.</summary>
     public ISuiteCrmClient ForSession(Guid sessionId, ILoopaSessionStore sessions) =>
         Create(new UserSessionTokenSource(sessionId, sessions, tokenClient, protector, time));
+
+    /// <summary>Token de usuario recién emitido, antes de que exista su sesión (login).</summary>
+    public ISuiteCrmClient ForAccessToken(string accessToken) => Create(new FixedTokenSource(accessToken));
 
     /// <summary>Usuario del contexto, o la cuenta de servicio si es un flujo de sistema (LoopaContext.ForSystem).</summary>
     public ISuiteCrmClient For(LoopaContext context, ILoopaSessionStore sessions) =>

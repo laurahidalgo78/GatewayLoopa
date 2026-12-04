@@ -3,12 +3,12 @@ using System.Text.Json.Serialization;
 
 namespace ApiGatewayPay.Api.Contracts;
 
-/// <summary>Credenciales de SuiteCRM del usuario del comercio. comercio_id solo hace falta si pertenece a varios comercios.</summary>
+/// <summary>Credenciales de SuiteCRM del usuario y comercio (id de Accounts) con el que va a operar.</summary>
 public sealed record LoopaLoginRequest
 {
     [Required, StringLength(100, MinimumLength = 1)] public string Username { get; init; } = default!;
     [Required, StringLength(256, MinimumLength = 1)] public string Password { get; init; } = default!;
-    [JsonPropertyName("comercio_id"), RegularExpression("^[A-Za-z0-9_-]{1,64}$")] public string? ComercioId { get; init; }
+    [Required, JsonPropertyName("comercio_id"), RegularExpression("^[A-Za-z0-9_-]{1,64}$")] public string ComercioId { get; init; } = default!;
 }
 
 public sealed record LoopaRefreshRequest

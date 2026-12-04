@@ -33,8 +33,8 @@ Cada palanca es un cambio de configuración del despliegue y aplica al reiniciar
 
 1. Logs del SIEM por correlationId, usuario (`sub`), comercio (`tid`) e IP.
 2. Métricas `agp_auth_failures_total`, `agp_webhooks_rejected_total` y `agp_alerts_total{code=...}`.
-3. Bandeja de webhooks: `SELECT * FROM webhook_inbox WHERE ProcessedAt IS NULL OR Result NOT IN ('sale_paid', 'already_paid')` (sin procesar o no aplicados).
-4. Trabajos en dead-letter: `SELECT * FROM jobs WHERE Status = 'Dead'`.
+3. Bandeja de webhooks (se conserva `Redis__RetentionDays`): `redis-cli --scan --pattern "agp:webhook:*"` y `HGETALL` de cada clave. Revisar las que no tienen `result` (sin procesar) o tienen uno distinto de `sale_paid` y `already_paid` (no aplicados).
+4. Trabajos en dead-letter: `redis-cli ZRANGE agp:jobs:dead 0 -1` y `HGETALL agp:job:<id>` (tipo, intentos y `lastError`).
 5. Historial de auditoría de SuiteCRM de los registros afectados (quién y cuándo).
 
 ## 3. Rotación de credenciales de emergencia
@@ -47,9 +47,10 @@ Los secretos se cachean un máximo de `Secrets__CacheSeconds` (300 s por defecto
 | **Clave de firma del JWT** (`auth/loopa-signing-key`) | Generar una nueva clave EC P-256 → actualizar el secreto → reiniciar. Todos los tokens anteriores dejan de valer. |
 | **Clave del paquete offline** (`loopa/offline-bundle-signing-key`) | Generar una nueva → actualizar el secreto → publicar versiones de la app con la nueva clave pública embebida. Coordinar con el equipo de las apps. |
 | **Secreto del webhook** (`openpay/webhook-secret`) | Coordinar con Openpay → actualizar el secreto. Durante la ventana habrá rechazos (`agp_webhooks_rejected_total`); el polling de estado de la app sigue funcionando. |
+| **Secreto de los avisos de facturación** (`invoicing/webhook-secret`) | Coordinar con el proveedor DIAN → actualizar el secreto. Durante la ventana las facturas que tarden quedan en `Procesando`; un nuevo `POST .../facturar-electronica` las consulta con el mismo número. |
 | **Clave de cifrado de campos** | Crear `crypto/field-key-v{n+1}` → `Crypto__ActiveKeyVersion=n+1`. Las sesiones nuevas usan la clave nueva y las viejas expiran solas (máximo `Auth__Loopa__SessionHours`). |
 | **Cuenta de un usuario** | Desactivarla o cambiar su contraseña en SuiteCRM. Su sesión en el gateway deja de renovarse cuando SuiteCRM rechace el token. |
-| **Cadena de conexión de la BD** | Rotar la contraseña (o pasar a identidad administrada) → actualizar `db/connection-string` → reiniciar. |
+| **Contraseña de Redis** | Rotar la contraseña del usuario ACL en Redis → actualizar `redis/connection-string` → reiniciar. |
 
 ## <a id="venta-incompleta"></a>4. Venta incompleta en SuiteCRM (`loopa_sale_needs_review`)
 
@@ -57,7 +58,7 @@ Una venta quedó a medias y su anulación automática también falló. La alerta
 
 1. Revisar en SuiteCRM la venta, sus ítems y su Ingreso en `LP_Pagos`.
 2. Completarla o anularla a mano según lo que realmente pasó en caja.
-3. Liberar la clave en la base del gateway (`loopa_sale_requests`) solo si la venta se anuló y la app debe reintentarla.
+3. Liberar la clave en Redis (`redis-cli DEL agp:sale-request:<comercio>:<Idempotency-Key>`) solo si la venta se anuló y la app debe reintentarla.
 
 ## <a id="pago-no-aplicado"></a>5. Pago no aplicado (`loopa_payment_*`)
 
@@ -66,6 +67,7 @@ Una venta quedó a medias y su anulación automática también falló. La alerta
 | `loopa_payment_without_sale` | Openpay confirmó un cobro que no corresponde a ninguna venta | Verificar con Openpay; posible reverso |
 | `loopa_payment_on_voided_sale` | Llegó el pago de una venta anulada o fallida | Decidir con el comercio: reactivar la venta o reversar el cobro |
 | `loopa_payment_amount_mismatch` | El monto pagado no coincide con el total | Revisar con Openpay y el comercio; no se aplicó el pago |
+| `loopa_invoice_without_record` | El proveedor de facturación avisó sobre una transacción que no corresponde a ninguna factura (o a más de una) | Verificar con el proveedor el número y el comercio; no se cambió ninguna factura |
 
 ## 6. Recuperar y cerrar
 

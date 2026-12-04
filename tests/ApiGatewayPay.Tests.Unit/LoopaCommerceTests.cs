@@ -60,6 +60,13 @@ public class SuiteCrmCatalogGatewayTests
     }
 
     [Fact]
+    public async Task Without_a_tax_field_every_product_is_read_without_tax()
+    {
+        var catalog = await Gateway(new FakeCrm { ProductTaxField = "" }).ListActiveProductsAsync(await Context(), 100, default);
+        Assert.All(catalog.Products, p => Assert.Equal(0m, p.TaxPercentage));
+    }
+
+    [Fact]
     public async Task A_tax_percentage_out_of_range_is_a_contract_violation()
     {
         var crm = new FakeCrm { ProductTax = "190" };
@@ -72,16 +79,16 @@ public class SuiteCrmCatalogGatewayTests
 
     private async Task<LoopaContext> Context()
     {
-        var session = new LoopaSession(Guid.NewGuid(), "u-cajero", "acc-espiga", "sg-espiga", "cajero", ["sync:offline"], DateTime.UtcNow.AddHours(1));
+        var session = new LoopaSession(Guid.NewGuid(), "u-cajero", "acc-espiga", "sg-espiga", DateTime.UtcNow.AddHours(1));
         var token = new Infrastructure.SuiteCrm.Auth.SuiteCrmToken("user-token", DateTimeOffset.UtcNow.AddMinutes(30), "refresh");
         await _sessions.CreateAsync(session, await Infrastructure.SuiteCrm.Auth.SuiteCrmUserCredential.ProtectAsync(new FakeProtector(), token, default), default);
-        return new LoopaContext(session.Id, session.UserId, session.CommerceId, session.SecurityGroupId, session.Role);
+        return new LoopaContext(session.Id, session.UserId, session.CommerceId);
     }
 }
 
 public class LoopaCommerceServiceTests
 {
-    private static readonly LoopaContext Context = new(Guid.NewGuid(), "u-1", "acc-1", "sg-1", "cajero");
+    private static readonly LoopaContext Context = new(Guid.NewGuid(), "u-1", "acc-1");
 
     [Fact]
     public async Task Missing_settings_are_reported_as_not_found()
@@ -158,7 +165,7 @@ public class OfflineBundleSealerTests
     {
         var (sealer, signingKey) = Sealer();
         using var device = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
-        var context = new LoopaContext(Guid.NewGuid(), "u-1", "acc-1", "sg-1", "cajero");
+        var context = new LoopaContext(Guid.NewGuid(), "u-1", "acc-1");
 
         var bundle = sealer.Seal(new { plantilla = "000201010212" }, context, device, TimeSpan.FromHours(24));
 
@@ -177,7 +184,7 @@ public class OfflineBundleSealerTests
         var (sealer, signingKey) = Sealer();
         using var device = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
         using var otherDevice = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
-        var bundle = sealer.Seal(new { x = 1 }, new LoopaContext(Guid.NewGuid(), "u", "acc", "sg", "cajero"), device, TimeSpan.FromHours(1));
+        var bundle = sealer.Seal(new { x = 1 }, new LoopaContext(Guid.NewGuid(), "u", "acc"), device, TimeSpan.FromHours(1));
         Assert.ThrowsAny<CryptographicException>(() => BundleOpener.Open(bundle.Jwe, otherDevice, signingKey.Key));
     }
 
@@ -186,7 +193,7 @@ public class OfflineBundleSealerTests
     {
         var (sealer, signingKey) = Sealer();
         using var device = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
-        var parts = sealer.Seal(new { x = 1 }, new LoopaContext(Guid.NewGuid(), "u", "acc", "sg", "cajero"), device, TimeSpan.FromHours(1)).Jwe.Split('.');
+        var parts = sealer.Seal(new { x = 1 }, new LoopaContext(Guid.NewGuid(), "u", "acc"), device, TimeSpan.FromHours(1)).Jwe.Split('.');
         var ciphertext = Base64Url.Decode(parts[3]);
         ciphertext[0] ^= 1;
         parts[3] = Base64Url.Encode(ciphertext);

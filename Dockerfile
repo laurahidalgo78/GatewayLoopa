@@ -14,7 +14,7 @@ RUN dotnet publish src/ApiGatewayPay.Api/ApiGatewayPay.Api.csproj -c Release -o 
  && rm -f /app/appsettings.Development.json
 
 # ---------- runtime ----------
-# "chiseled": sin shell, sin gestor de paquetes, usuario no root (UID 1654) por defecto. "extra" incluye ICU/tzdata (SqlClient).
+# "chiseled": sin shell, sin gestor de paquetes, usuario no root (UID 1654) por defecto. "extra" incluye ICU/tzdata.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled-extra AS runtime
 WORKDIR /app
 COPY --from=build --chown=1654:1654 /app ./

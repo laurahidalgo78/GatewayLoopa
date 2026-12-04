@@ -6,7 +6,7 @@ namespace ApiGatewayPay.Infrastructure.SuiteCrm;
 /// <summary>
 /// Facturación en SuiteCRM con el token del usuario: adquirientes en Contacts y facturas en LP_FacturacionElectronica
 /// (vinculadas a la venta por lp_lp_ventas_lp_lp_facturacionelectronica). Todo filtrado y asignado por account_id_c del
-/// comercio del contexto. Montos en pesos (decimal).
+/// comercio del contexto. Montos en pesos (decimal). Los avisos del proveedor (sin usuario) usan la cuenta de servicio.
 /// </summary>
 public sealed class SuiteCrmInvoiceGateway(SuiteCrmClientFactory clients, ILoopaSessionStore sessions) : ILoopaInvoiceGateway
 {
@@ -91,11 +91,23 @@ public sealed class SuiteCrmInvoiceGateway(SuiteCrmClientFactory clients, ILoopa
             r.GetMinorUnits("subtotal_c"), r.GetMinorUnits("total_impuestos_c"), r.GetMinorUnits("total_factura_c"));
     }
 
+    public async Task<InvoiceReference?> FindByProviderTransactionAsync(string transactionId, CancellationToken ct)
+    {
+        var query = new SuiteCrmQuery().Where("proveedor_tx_id_c", SuiteCrmOperator.Eq, transactionId).Page(1, 2);
+        var found = (await clients.ForService().ListAsync(LoopaModule.FacturacionElectronica, query, ct)).Items;
+        if (found.Count != 1) return null; // ninguna, o la misma transacción en dos facturas: no se actualiza a ciegas
+        var r = found[0];
+        return r.GetString(CommerceField) is { } commerceId && JsonApi.IsValidId(commerceId) && r.GetString("venta_id_c") is { } saleId && JsonApi.IsValidId(saleId)
+            ? new InvoiceReference(r.Id, commerceId, saleId, r.GetString("name") ?? "")
+            : null;
+    }
+
     private ISuiteCrmClient Client(LoopaContext context) => clients.For(context, sessions);
 }
 
 /// <summary>
-/// Claves de lista de facturación. Confirmadas en el contrato: NIT, CC, Responsable_de_IVA, Aceptada_DIAN. El resto sigue la
+/// Claves de lista de facturación. Confirmadas en el contrato: NIT, CC, Responsable_de_IVA, Aceptada_DIAN; No_Responsable_IVA
+/// (sin "de") se vio en un Account real de SuiteCRM. El resto sigue la
 /// misma convención (etiqueta del documento técnico con guion bajo).
 /// </summary>
 internal static class SuiteCrmInvoiceKeys
@@ -104,7 +116,7 @@ internal static class SuiteCrmInvoiceKeys
 
     public static string Regime(TaxRegime regime) => regime switch
     {
-        TaxRegime.NotVatResponsible => "No_Responsable_de_IVA",
+        TaxRegime.NotVatResponsible => "No_Responsable_IVA",
         TaxRegime.VatResponsible => "Responsable_de_IVA",
         TaxRegime.SimpleRegime => "Regimen_Simple_RST",
         TaxRegime.LargeTaxpayer => "Gran_Contribuyente",

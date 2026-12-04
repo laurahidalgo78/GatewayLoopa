@@ -14,24 +14,26 @@ public sealed class SuiteCrmProductGateway(SuiteCrmClientFactory clients, ILoopa
         var query = new SuiteCrmQuery().Where(SuiteCrmProducts.CommerceField, SuiteCrmOperator.Eq, context.CommerceId);
         if (active is { } value) query.Where(SuiteCrmProducts.ActiveField, SuiteCrmOperator.Eq, value);
         var result = await Client(context).ListAsync(LoopaModule.Productos, query.Page(page, pageSize), ct);
-        return new ProductPage(result.Items.Select(SuiteCrmProducts.ToProduct).ToList(), result.PageNumber, result.HasNext, result.TotalPages);
+        return new ProductPage(result.Items.Select(r => SuiteCrmProducts.ToProduct(r, TaxField)).ToList(), result.PageNumber, result.HasNext, result.TotalPages);
     }
 
     public async Task<Product?> GetAsync(LoopaContext context, string productId, CancellationToken ct)
     {
         var record = await Client(context).GetAsync(LoopaModule.Productos, productId, ct);
-        return record?.GetString(SuiteCrmProducts.CommerceField) == context.CommerceId ? SuiteCrmProducts.ToProduct(record!) : null;
+        return record?.GetString(SuiteCrmProducts.CommerceField) == context.CommerceId ? SuiteCrmProducts.ToProduct(record!, TaxField) : null;
     }
 
     public async Task<Product> CreateAsync(LoopaContext context, ProductDraft draft, CancellationToken ct)
     {
-        var attributes = SuiteCrmProducts.ToAttributes(draft);
+        var attributes = SuiteCrmProducts.ToAttributes(draft, TaxField);
         attributes[SuiteCrmProducts.CommerceField] = context.CommerceId;
-        return SuiteCrmProducts.ToProduct(await Client(context).CreateAsync(LoopaModule.Productos, attributes, ct));
+        return SuiteCrmProducts.ToProduct(await Client(context).CreateAsync(LoopaModule.Productos, attributes, ct), TaxField);
     }
 
     public Task UpdateAsync(LoopaContext context, string productId, ProductDraft draft, CancellationToken ct) =>
-        Client(context).UpdateAsync(LoopaModule.Productos, productId, SuiteCrmProducts.ToAttributes(draft), ct);
+        Client(context).UpdateAsync(LoopaModule.Productos, productId, SuiteCrmProducts.ToAttributes(draft, TaxField), ct);
 
     private ISuiteCrmClient Client(LoopaContext context) => clients.For(context, sessions);
+
+    private string? TaxField => clients.Catalog.ProductTaxField;
 }

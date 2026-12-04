@@ -8,7 +8,6 @@ using ApiGatewayPay.Api.Security;
 using ApiGatewayPay.Core;
 using ApiGatewayPay.Infrastructure;
 using ApiGatewayPay.Infrastructure.Http;
-using ApiGatewayPay.Infrastructure.Persistence;
 using ApiGatewayPay.Infrastructure.Platform;
 using ApiGatewayPay.Infrastructure.Telemetry;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -23,19 +22,11 @@ using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 
-if (args.Contains("--print-sqlserver-schema"))
-{
-    // Utilidad: dotnet run --project src/ApiGatewayPay.Api -- --print-sqlserver-schema > db/sqlserver/schema.sql
-    Console.WriteLine(SchemaInitializer.GenerateSqlServerScript());
-    return;
-}
-
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
 
 // Fail-fast: no arranca con configuración que mezcle entornos o deje simuladores en producción.
 EnvironmentGuard.EnsureValid(config);
-LoopaAuthConfiguration.EnsureValid(config);
 
 // ---------- Logs estructurados (JSON) con correlationId en el scope ----------
 builder.Logging.ClearProviders();
@@ -188,12 +179,6 @@ if (openApiEnabled) builder.Services.AddOpenApi("v1", o => o.AddDocumentTransfor
 
 var app = builder.Build();
 
-if (config.GetValue<bool>("Persistence:AutoCreateSchema"))
-{
-    using var scope = app.Services.CreateScope();
-    await SchemaInitializer.EnsureCreatedAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>());
-}
-
 // ---------- Pipeline (el orden importa) ----------
 if (trustedNetworks.Length > 0) app.UseForwardedHeaders();
 app.UseMiddleware<CorrelationIdMiddleware>();
@@ -241,6 +226,8 @@ app.MapLoopaCommerceEndpoints();
 app.MapLoopaCatalogEndpoints();
 app.MapLoopaSaleEndpoints();
 app.MapLoopaPaymentEndpoints();
+app.MapLoopaWebhookEndpoints();
+app.MapLoopaEventEndpoints();
 app.MapLoopaSyncEndpoints();
 app.MapLoopaCaseEndpoints();
 if (openApiEnabled) app.MapOpenApi("/openapi/{documentName}.json").AllowAnonymous();

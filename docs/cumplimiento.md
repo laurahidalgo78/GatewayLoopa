@@ -6,13 +6,15 @@ Leyenda: ✅ control técnico implementado · 🔧 soportado, requiere configura
 
 ## Alcance del gateway
 
-El gateway **no es la base de datos de negocio**: ventas, pagos, facturas, productos, clientes (Contacts) y casos viven en SuiteCRM. El gateway los transporta y valida. En su propia base solo guarda:
+El gateway **no es la base de datos de negocio**: ventas, pagos, facturas, productos, clientes (Contacts) y casos viven en SuiteCRM. El gateway los transporta y valida. En su Redis (documento técnico §3.1) solo guarda:
 
 - sesiones, con las credenciales de SuiteCRM cifradas;
 - refresh tokens;
 - reservas de idempotencia;
 - numeración de facturas;
-- bandeja de webhooks.
+- bandeja y cola de webhooks.
+
+Todo vence solo (sesiones al cerrarse, lo demás a los `Redis:RetentionDays`), salvo la numeración de facturas.
 
 Por eso la mayoría de las obligaciones de conservación y supresión de datos recaen sobre SuiteCRM y su hosting.
 
@@ -26,7 +28,7 @@ Datos personales que cruzan el gateway:
 
 | Principio o deber | Cobertura técnica | Fuera del software |
 |---|---|---|
-| Seguridad | ✅ TLS, cifrado de credenciales en la sesión, control de acceso por comercio y perfil, logs sin cuerpos | 📋 Política de tratamiento de la información |
+| Seguridad | ✅ TLS, cifrado de credenciales en la sesión, control de acceso por comercio (permisos de SuiteCRM con el token del usuario), logs sin cuerpos | 📋 Política de tratamiento de la información |
 | Acceso y circulación restringida | ✅ Aislamiento por comercio (fail-closed), mínimo privilegio, secretos por integración | 📋 Contratos de transmisión con encargados (hosting de SuiteCRM, Openpay, proveedor DIAN) |
 | Confidencialidad | ✅ Enmascaramiento (llave Bre-B); el micrositio solo expone lo que el comercio publica | 📋 Acuerdos de confidencialidad |
 | Finalidad y autorización | — | 📋 Autorización del titular (la recogen la app o el comercio) |
@@ -51,7 +53,7 @@ Datos personales que cruzan el gateway:
 
 | Control | Cobertura técnica |
 |---|---|
-| 5.15 Control de acceso · 8.3 Restricción de acceso a la información | ✅ Scopes por perfil + aislamiento por comercio + permisos de SuiteCRM con el token del usuario |
+| 5.15 Control de acceso · 8.3 Restricción de acceso a la información | ✅ Aislamiento por comercio en el gateway + roles y permisos de SuiteCRM aplicados con el token del usuario |
 | 5.17 Información de autenticación · 8.5 Autenticación segura | ✅ Tokens cortos ES256, rotación de refresh tokens con detección de reutilización, bloqueo por intentos; 📋 política de contraseñas en SuiteCRM |
 | 8.9 Gestión de la configuración | ✅ Configuración declarativa, validada al arrancar, `.env.example` documentado |
 | 8.11 Enmascaramiento de datos · 8.12 Prevención de fuga de datos | ✅ DTOs mínimos, enmascaramiento, logs sin cuerpos |
@@ -64,7 +66,7 @@ Datos personales que cruzan el gateway:
 | 8.8 Gestión de vulnerabilidades técnicas | ✅ Escaneo semanal programado, Dependabot |
 | 5.24–5.28 Gestión de incidentes | ✅ Alertas; 📋 [plan de respuesta](respuesta-incidentes.md) operado y ensayado |
 | 5.19–5.22 Proveedores · 5.23 Servicios en la nube | 📋 Contratos y evaluación de terceros (hosting de SuiteCRM, Openpay, proveedor DIAN, cloud) |
-| 8.13 Copias de respaldo | 📋 Backups cifrados y probados de SuiteCRM y de la base del gateway |
+| 8.13 Copias de respaldo | 📋 Backups cifrados y probados de SuiteCRM y del Redis del gateway |
 
 ## Pagos y Bre-B
 

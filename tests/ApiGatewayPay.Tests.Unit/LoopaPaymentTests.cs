@@ -21,6 +21,7 @@ public class LoopaPaymentConfirmationTests
     private readonly ConfirmationSales _sales = new();
     private readonly ConfirmationProvider _provider = new();
     private readonly RecordingAlerts _alerts = new();
+    private readonly RecordingEvents _events = new();
     private bool _inventoryControl = true;
 
     [Fact]
@@ -30,6 +31,19 @@ public class LoopaPaymentConfirmationTests
         Assert.Equal(new[] { "income", "paid", "lines", "stock" }, _sales.Calls);
         Assert.Equal(new IncomeRecord("VTA-1", SalePaymentMethod.QrBreB, 2_000_000, 53_200, "tr_1", _sales.Income!.Date), _sales.Income);
         Assert.All(_sales.Contexts, c => Assert.Equal((true, "acc-1"), (c.IsSystem, c.CommerceId))); // cuenta de servicio, en nombre del comercio
+    }
+
+    [Fact]
+    public async Task The_commerce_apps_are_notified_once_the_sale_is_paid()
+    {
+        Assert.Equal("sale_paid", await Process());
+        var notice = Assert.Single(_events.Published);
+        Assert.Equal((LoopaEventTypes.SalePaid, "acc-1"), (notice.Type, notice.CommerceId));
+        Assert.Equal(("venta-1", "VTA-1", "pagado", (object?)2_000_000L), (notice.Data["ventaId"], notice.Data["codigo"], notice.Data["estado"], notice.Data["totalMinor"]));
+
+        _sales.State = _sales.State with { Status = SaleStatus.Paid };
+        Assert.Equal("already_paid", await Process()); // un reintento no repite el aviso
+        Assert.Single(_events.Published);
     }
 
     [Fact]
@@ -108,7 +122,7 @@ public class LoopaPaymentConfirmationTests
     }
 
     private Task<string> Process(string eventType = LoopaPaymentConfirmationService.ChargeSucceeded) =>
-        new LoopaPaymentConfirmationService(_sales, _provider, new SettingsGateway(() => _inventoryControl), _alerts, TimeProvider.System,
+        new LoopaPaymentConfirmationService(_sales, _provider, new SettingsGateway(() => _inventoryControl), _alerts, _events, TimeProvider.System,
             NullLogger<LoopaPaymentConfirmationService>.Instance).ProcessAsync(eventType, Charge, default);
 
     private sealed class ConfirmationSales : ILoopaSalesGateway
@@ -227,8 +241,8 @@ public class LoopaPaymentWebhookServiceTests
         Assert.Equal((ErrorKind.Unavailable, "payments_unavailable"), (ex.Kind, ex.Code));
     }
 
-    private LoopaPaymentWebhookService Service(bool available = true) => new(new NotifyingProvider(available), _inbox, _jobs, new NoopUnitOfWork(),
-        new StaticMonitor<FeatureFlags>(new FeatureFlags()), TimeProvider.System);
+    private LoopaPaymentWebhookService Service(bool available = true) => new(new NotifyingProvider(available),
+        new WebhookIngestion(_inbox, _jobs, new NoopUnitOfWork(), TimeProvider.System), new StaticMonitor<FeatureFlags>(new FeatureFlags()));
 
     private static WebhookEnvelope Envelope() => new(new Dictionary<string, string>(), "{}"u8.ToArray());
 
@@ -268,7 +282,7 @@ public class LoopaPaymentWebhookServiceTests
 
 public class LoopaTreasuryServiceTests
 {
-    private static readonly LoopaContext Context = new(Guid.NewGuid(), "u-admin", "acc-1", "sg-1", "admin_comercio");
+    private static readonly LoopaContext Context = new(Guid.NewGuid(), "u-admin", "acc-1");
     private static readonly TreasuryCommand Expense = new(TreasuryType.Expense, SalePaymentMethod.Cash, 1_500_000, 0, "Harina", null, null, "clave-egreso-0001");
 
     [Theory]
@@ -369,6 +383,17 @@ public class OpenpayWebhookTests
         var verifier = new WebhookVerifier(new DictionarySecrets(new() { ["openpay/webhook-secret"] = Secret }), TimeProvider.System);
         return OpenpayWebhooks.VerifyAndParseAsync(verifier, Options,
             new WebhookEnvelope(headers, tamper ? Encoding.UTF8.GetBytes(body + " ") : bytes), default);
+    }
+}
+
+internal sealed class RecordingEvents : ILoopaEventPublisher
+{
+    public List<LoopaEvent> Published { get; } = [];
+
+    public Task PublishAsync(LoopaEvent loopaEvent, CancellationToken ct)
+    {
+        Published.Add(loopaEvent);
+        return Task.CompletedTask;
     }
 }
 

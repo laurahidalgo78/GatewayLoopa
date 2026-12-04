@@ -5,16 +5,29 @@
     "description": "API Gateway de Loopa sobre SuiteCRM (documento técnico §6). Errores en formato RFC 9457 (application/problem+json).",
     "version": "v1"
   },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:5099/"
+    }
+  ],
   "paths": {
-    "/api/v1/webhooks/openpay": {
-      "post": {
+    "/api/v1/eventos": {
+      "get": {
         "tags": [
-          "Loopa · Webhooks"
+          "Loopa · Tiempo real"
         ],
-        "summary": "Receptor de notificaciones de la pasarela; el pago se confirma consultando la pasarela, no con el webhook",
+        "summary": "Avisos en tiempo real del comercio (Server-Sent Events): venta pagada y factura actualizada",
+        "description": "Conexión abierta con el access token en Authorization (en el navegador, con un cliente SSE basado en fetch: EventSource\nno envía cabeceras). Cada aviso llega como `event: <tipo>` y `data: <JSON en una línea>` con id, tipo y fecha, más:\n- `venta.pagada`: ventaId, codigo, estado (\"pagado\") y totalMinor (pantalla de \"Pago Exitoso\").\n- `factura.actualizada`: ventaId, facturaId, numero, estado (\"aceptada\" o \"rechazada\") y, si se rechazó, mensajes.\nLas líneas que empiezan por \":\" son keepalive. La conexión se cierra al vencer el access token o la duración máxima:\nla app reconecta con un token vigente. Lo ocurrido mientras no estaba conectada se consulta con\nGET /api/v1/ventas/{id}/estado (polling de respaldo). Máximo 3 conexiones por sesión (429 too_many_connections).",
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }
@@ -410,6 +423,32 @@
         }
       }
     },
+    "/api/v1/webhooks/openpay": {
+      "post": {
+        "tags": [
+          "Loopa · Webhooks"
+        ],
+        "summary": "Receptor de notificaciones de la pasarela; el pago se confirma consultando la pasarela, no con el webhook",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/webhooks/facturacion": {
+      "post": {
+        "tags": [
+          "Loopa · Webhooks"
+        ],
+        "summary": "Receptor de avisos del proveedor de facturación electrónica; el resultado de la DIAN se confirma consultando al proveedor",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/v1/sync/offline-batch": {
       "post": {
         "tags": [
@@ -570,7 +609,8 @@
       "LoopaLoginRequest": {
         "required": [
           "username",
-          "password"
+          "password",
+          "comercio_id"
         ],
         "type": "object",
         "properties": {
@@ -586,10 +626,7 @@
           },
           "comercio_id": {
             "pattern": "^[A-Za-z0-9_-]{1,64}$",
-            "type": [
-              "null",
-              "string"
-            ]
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -689,8 +726,7 @@
         "required": [
           "nombre",
           "tipo",
-          "precioMinor",
-          "porcentajeIva"
+          "precioMinor"
         ],
         "type": "object",
         "properties": {
@@ -734,10 +770,7 @@
           "porcentajeIva": {
             "maximum": 100,
             "minimum": 0,
-            "type": [
-              "null",
-              "number"
-            ],
+            "type": "number",
             "format": "double"
           },
           "stock": {
@@ -980,12 +1013,12 @@
   },
   "security": [
     {
-      "Bearer": []
+      "Bearer": [ ]
     }
   ],
   "tags": [
     {
-      "name": "Loopa · Webhooks"
+      "name": "Loopa · Tiempo real"
     },
     {
       "name": "Loopa · Autenticación"
@@ -1004,6 +1037,9 @@
     },
     {
       "name": "Loopa · Tesorería"
+    },
+    {
+      "name": "Loopa · Webhooks"
     },
     {
       "name": "Loopa · Sincronización"

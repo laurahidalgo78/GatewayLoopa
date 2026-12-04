@@ -19,9 +19,6 @@ public enum LoopaModule
     FacturasPlan,
     Tareas,
     Casos,
-    Usuarios,
-    GruposSeguridad,
-    Roles,
 }
 
 public enum LoopaRelationship
@@ -32,8 +29,6 @@ public enum LoopaRelationship
     VentaItems,
     VentaPagos,
     VentaFacturas,
-    UsuarioGruposSeguridad,
-    UsuarioRoles,
 }
 
 public sealed record SuiteCrmRelationshipInfo(LoopaModule From, LoopaModule To, string Name);
@@ -62,9 +57,6 @@ public sealed partial class SuiteCrmCatalog
         [LoopaModule.FacturasPlan] = "AOS_Invoices",
         [LoopaModule.Tareas] = "Tasks",
         [LoopaModule.Casos] = "Cases",
-        [LoopaModule.Usuarios] = "Users",
-        [LoopaModule.GruposSeguridad] = "SecurityGroups",
-        [LoopaModule.Roles] = "ACLRoles",
     };
 
     private static readonly Dictionary<LoopaRelationship, SuiteCrmRelationshipInfo> DefaultRelationships = new()
@@ -76,8 +68,6 @@ public sealed partial class SuiteCrmCatalog
         [LoopaRelationship.VentaPagos] = new(LoopaModule.Ventas, LoopaModule.Pagos, "lp_lp_ventas_lp_lp_pagos"),
         [LoopaRelationship.VentaFacturas] = new(LoopaModule.Ventas, LoopaModule.FacturacionElectronica, "lp_lp_ventas_lp_lp_facturacionelectronica"),
         // Enlaces nativos del módulo Users (relaciones securitygroups_users y acl_roles_users).
-        [LoopaRelationship.UsuarioGruposSeguridad] = new(LoopaModule.Usuarios, LoopaModule.GruposSeguridad, "SecurityGroups"),
-        [LoopaRelationship.UsuarioRoles] = new(LoopaModule.Usuarios, LoopaModule.Roles, "aclroles"),
     };
 
     private readonly Dictionary<LoopaModule, string> _modules;
@@ -102,7 +92,14 @@ public sealed partial class SuiteCrmCatalog
             _relationships[relationship] = RelationshipName().IsMatch(name) ? _relationships[relationship] with { Name = name }
                 : throw new InvalidOperationException($"Loopa:SuiteCrm:Relationships:{key} tiene un nombre de relación inválido.");
         }
+
+        ProductTaxField = string.IsNullOrWhiteSpace(options.ProductTaxField) ? null
+            : FieldName().IsMatch(options.ProductTaxField) ? options.ProductTaxField
+            : throw new InvalidOperationException("Loopa:SuiteCrm:ProductTaxField tiene un nombre de campo inválido.");
     }
+
+    /// <summary>Campo de impuesto de AOS_Products, o null si la instancia aún no lo tiene (Loopa:SuiteCrm:ProductTaxField vacío).</summary>
+    public string? ProductTaxField { get; }
 
     public string Module(LoopaModule module) => _modules[module];
 
@@ -113,4 +110,7 @@ public sealed partial class SuiteCrmCatalog
 
     [GeneratedRegex("^[A-Za-z][A-Za-z0-9_]{0,127}$")]
     private static partial Regex RelationshipName();
+
+    [GeneratedRegex("^[a-z][a-z0-9_]{0,63}$")]
+    private static partial Regex FieldName();
 }

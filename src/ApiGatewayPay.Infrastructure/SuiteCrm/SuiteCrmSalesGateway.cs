@@ -155,7 +155,7 @@ public sealed class SuiteCrmSalesGateway(SuiteCrmClientFactory clients, ILoopaSe
         {
             var record = await client.GetAsync(LoopaModule.Productos, group.Key, ct);
             if (record?.GetString(SuiteCrmProducts.CommerceField) != context.CommerceId) continue;
-            var product = SuiteCrmProducts.ToProduct(record);
+            var product = SuiteCrmProducts.ToProduct(record, clients.Catalog.ProductTaxField);
             if (!product.TracksStock || product.Stock is not { } stock) continue;
             // stock_actual_c es entero: una cantidad fraccionaria descuenta la unidad completa.
             var sold = (long)decimal.Ceiling(group.Sum(l => l.Quantity));

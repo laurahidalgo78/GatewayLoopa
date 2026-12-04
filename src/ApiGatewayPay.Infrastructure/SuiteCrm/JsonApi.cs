@@ -57,14 +57,20 @@ public static partial class JsonApi
     }
 
     /// <summary>Título del primer error ("errors" como arreglo JSON:API u objeto, según versión). Solo para el log.</summary>
-    public static string? TryReadErrorTitle(JsonElement root)
+    /// <summary>
+    /// "title: detail" del primer error, solo para el log. El título suele ser genérico ("Bad Request"); el motivo (campo u
+    /// operador de filtro desconocido, valor de lista inválido…) viene en detail.
+    /// </summary>
+    public static string? TryReadError(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("errors", out var errors)) return null;
         var first = errors.ValueKind == JsonValueKind.Array ? errors.EnumerateArray().FirstOrDefault() : errors;
-        if (first.ValueKind != JsonValueKind.Object || !first.TryGetProperty("title", out var title) || title.ValueKind != JsonValueKind.String)
-            return null;
-        var text = title.GetString() ?? "";
-        return text.Length > 120 ? text[..120] : text;
+        if (first.ValueKind != JsonValueKind.Object) return null;
+        var title = first.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+        var detail = first.TryGetProperty("detail", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() : null;
+        var text = string.Join(": ", new[] { title, detail }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        if (text.Length == 0) return null;
+        return text.Length > 300 ? text[..300] : text;
     }
 
     public static bool IsValidId(string? id) => id is not null && Id().IsMatch(id);
@@ -79,11 +85,18 @@ public static partial class JsonApi
             throw new ArgumentException($"Nombre de campo de SuiteCRM inválido: {field}", nameof(field));
     }
 
+    /// <summary>
+    /// SuiteCRM V8 responde con el nombre del objeto, que en los módulos nativos es el del módulo en singular
+    /// (Accounts → Account, Contacts → Contact, Cases → Case); en los módulos de Loopa coincide con el del módulo.
+    /// </summary>
+    internal static bool IsExpectedType(string actual, string module) =>
+        actual == module || (module.Length > 1 && module.EndsWith('s') && actual == module[..^1]);
+
     private static SuiteCrmRecord ReadRecord(JsonElement item, string expectedType)
     {
         if (item.ValueKind != JsonValueKind.Object)
             throw new SuiteCrmContractException("Recurso JSON:API inválido.");
-        if (!item.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String || type.GetString() != expectedType)
+        if (!item.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String || !IsExpectedType(type.GetString()!, expectedType))
             throw new SuiteCrmContractException($"Se esperaba un recurso de tipo {expectedType}.");
         if (!item.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String || !IsValidId(id.GetString()))
             throw new SuiteCrmContractException($"Recurso {expectedType} sin id válido.");

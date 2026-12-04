@@ -9,17 +9,14 @@ public class LoopaProductTests(LoopaApiFactory factory) : IClassFixture<LoopaApi
     private static readonly object NewProduct = new { nombre = "Croissant de mantequilla", tipo = "bien", precioMinor = 450_000, porcentajeIva = 19, controlaStock = false };
 
     [Fact]
-    public async Task Products_are_listed_only_for_the_token_commerce_and_cost_is_hidden_from_cashiers()
+    public async Task Products_are_listed_only_for_the_token_commerce_with_their_cost()
     {
         var cashier = await (await (await factory.AsAsync("cajero@espiga")).GetAsync("/api/v1/productos")).JsonAsync();
         var items = cashier.GetProperty("items").EnumerateArray().ToList();
         Assert.Equal(new[] { "prod-cafe", "prod-inactivo" }, items.Select(i => i.GetProperty("id").GetString())); // el ajeno se descarta
         var cafe = items[0];
         Assert.Equal(("bien", 1_750_000L, 19m), (cafe.GetProperty("tipo").GetString(), cafe.GetProperty("precioMinor").GetInt64(), cafe.GetProperty("porcentajeIva").GetDecimal()));
-        Assert.Equal(JsonValueKind.Null, cafe.GetProperty("costoMinor").ValueKind); // el costo revela el margen
-
-        var admin = await (await (await factory.AsAsync("admin@espiga")).GetAsync("/api/v1/productos")).JsonAsync();
-        Assert.Equal(1_000_000L, admin.GetProperty("items")[0].GetProperty("costoMinor").GetInt64());
+        Assert.Equal(1_000_000L, cafe.GetProperty("costoMinor").GetInt64()); // visible siempre: si no debe verse, lo restringe SuiteCRM
 
         Assert.All(factory.SuiteCrm.Calls.Where(c => c.Path.StartsWith("/Api/V8/module/AOS_Products", StringComparison.Ordinal)),
             c => Assert.NotEqual(FakeSuiteCrm.ServiceToken, c.Token)); // siempre con el token del usuario
@@ -29,8 +26,8 @@ public class LoopaProductTests(LoopaApiFactory factory) : IClassFixture<LoopaApi
     public async Task Cashiers_cannot_create_products()
     {
         var response = await (await factory.AsAsync("cajero@espiga")).PostAsJsonAsync("/api/v1/productos", NewProduct);
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-        Assert.Equal("insufficient_scope", await response.CodeAsync());
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode); // lo niega SuiteCRM (rol del cajero), no el gateway
+        Assert.Equal("forbidden", await response.CodeAsync());
     }
 
     [Fact]

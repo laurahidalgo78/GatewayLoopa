@@ -2,8 +2,6 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
-using System.Text.RegularExpressions;
 using ApiGatewayPay.Core.Domain.Loopa;
 using ApiGatewayPay.Core.Ports.Loopa;
 using ApiGatewayPay.Core.Ports.Webhooks;
@@ -81,32 +79,14 @@ public sealed class SimulatedQrPaymentProvider(WebhookVerifier verifier, IOption
 /// Webhook con el formato de Openpay ({"type":"charge.succeeded","transaction":{"id":"…",…}}). La deduplicación es por
 /// evento y transaction.id: charge.created y charge.succeeded comparten la transacción y ambos deben registrarse.
 /// </summary>
-public static partial class OpenpayWebhooks
+public static class OpenpayWebhooks
 {
     public static async Task<PaymentNotification> VerifyAndParseAsync(
         WebhookVerifier verifier, Core.Ports.Webhooks.WebhookSecurityOptions options, WebhookEnvelope envelope, CancellationToken ct)
     {
-        var (_, nonce) = await verifier.VerifyAsync(envelope, options, ct);
-        try
-        {
-            using var document = JsonDocument.Parse(envelope.Body, new JsonDocumentOptions { MaxDepth = 16 });
-            var type = document.RootElement.GetProperty("type").GetString();
-            var transactionId = document.RootElement.GetProperty("transaction").GetProperty("id").GetString();
-            if (type is null || !EventType().IsMatch(type) || transactionId is null || !TransactionId().IsMatch(transactionId))
-                throw new WebhookVerificationException("invalid_payload");
-            return new PaymentNotification($"{type}:{transactionId}", type, nonce, transactionId);
-        }
-        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
-        {
-            throw new WebhookVerificationException("invalid_payload");
-        }
+        var webhook = await TransactionWebhooks.VerifyAndParseAsync(verifier, options, envelope, ct);
+        return new PaymentNotification(webhook.EventId, webhook.EventType, webhook.Nonce, webhook.TransactionId);
     }
-
-    [GeneratedRegex("^[a-z_]{1,32}\\.[a-z_]{1,32}$")]
-    private static partial Regex EventType();
-
-    [GeneratedRegex("^[A-Za-z0-9_-]{1,64}$")]
-    private static partial Regex TransactionId();
 }
 
 /// <summary>QR EMVCo Merchant-Presented Mode: campos TLV (id de 2 dígitos, longitud de 2 dígitos, valor) y CRC final (tag 63).</summary>

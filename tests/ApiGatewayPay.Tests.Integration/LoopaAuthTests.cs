@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using ApiGatewayPay.Infrastructure.Crypto;
+using ApiGatewayPay.Infrastructure.Redis;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,24 +19,26 @@ public class LoopaAuthTests(LoopaApiFactory factory) : IClassFixture<LoopaApiFac
         var response = await factory.LoginAsync("cajero@espiga");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.JsonAsync();
-        Assert.Equal(("cajero", LoopaApiFactory.AccountId), (body.GetProperty("role").GetString(), body.GetProperty("comercio_id").GetString()));
+        Assert.Equal(LoopaApiFactory.AccountId, body.GetProperty("comercio_id").GetString());
+        Assert.False(body.TryGetProperty("role", out _)); // los roles los gestiona SuiteCRM
 
         var claims = Claims(body.GetProperty("access_token").GetString()!);
         Assert.Equal("u-cajero", claims.GetProperty("sub").GetString());
         Assert.Equal(LoopaApiFactory.AccountId, claims.GetProperty("tid").GetString());
         Assert.Equal(LoopaApiFactory.SecurityGroupId, claims.GetProperty("sgid").GetString());
-        Assert.Equal("cajero", claims.GetProperty("role").GetString());
+        Assert.False(claims.TryGetProperty("role", out _));
         Assert.Matches("^[0-9a-f]{32}$", claims.GetProperty("sid").GetString());
         var scopes = claims.GetProperty("scope").GetString()!.Split(' ');
         Assert.Contains("ventas:write", scopes);
-        Assert.DoesNotContain("pagos:write", scopes); // el cajero no registra egresos (§3.2)
+        Assert.Contains("pagos:write", scopes); // todos los del gateway: qué puede hacer cada usuario lo decide SuiteCRM
 
         // Los tokens de SuiteCRM nunca salen del gateway y se guardan cifrados.
         var raw = await response.Content.ReadAsStringAsync();
         Assert.DoesNotContain(FakeSuiteCrm.UserToken("u-cajero"), raw, StringComparison.Ordinal);
-        var stored = factory.WithDb(db => db.LoopaSessions.Single(s => s.Id == Guid.Parse(claims.GetProperty("sid").GetString()!)));
-        Assert.DoesNotContain("refresh-u-cajero", stored.BackendCredential, StringComparison.Ordinal);
-        Assert.Equal((LoopaApiFactory.AccountId, "cajero"), (stored.CommerceId, stored.Role));
+        var stored = await factory.Redis.GetHashAsync(RedisKeys.Session(Guid.Parse(claims.GetProperty("sid").GetString()!)));
+        Assert.NotNull(stored);
+        Assert.DoesNotContain("refresh-u-cajero", stored["credential"], StringComparison.Ordinal);
+        Assert.Equal((LoopaApiFactory.AccountId, LoopaApiFactory.SecurityGroupId), (stored["commerce"], stored["securityGroup"]));
     }
 
     [Fact]
@@ -48,12 +51,20 @@ public class LoopaAuthTests(LoopaApiFactory factory) : IClassFixture<LoopaApiFac
         Assert.Equal((unknownUser.StatusCode, "invalid_grant"), (wrongPassword.StatusCode, await unknownUser.CodeAsync()));
     }
 
-    [Fact]
-    public async Task A_user_without_a_loopa_profile_is_forbidden()
+    [Theory]
+    [InlineData("externo@otro", LoopaApiFactory.AccountId)] // SuiteCRM no le muestra ese comercio (403)
+    [InlineData("cajero@espiga", "comercio-inexistente")]   // no existe (404)
+    public async Task A_commerce_suitecrm_does_not_show_to_the_user_is_forbidden(string user, string commerceId)
     {
-        var response = await factory.LoginAsync("sinperfil@espiga");
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-        Assert.Equal("loopa_profile_required", await response.CodeAsync());
+        var response = await factory.LoginAsync(user, commerceId: commerceId);
+        Assert.Equal((HttpStatusCode.Forbidden, "commerce_not_allowed"), (response.StatusCode, await response.CodeAsync()));
+    }
+
+    [Fact]
+    public async Task The_commerce_is_required()
+    {
+        var response = await factory.Anonymous().PostAsJsonAsync("/api/v1/auth/login", new { username = "cajero@espiga", password = FakeSuiteCrm.Password });
+        Assert.Equal((HttpStatusCode.BadRequest, "validation_failed"), (response.StatusCode, await response.CodeAsync()));
     }
 
     [Fact]
@@ -93,21 +104,21 @@ public class LoopaAuthTests(LoopaApiFactory factory) : IClassFixture<LoopaApiFac
 
         Assert.Equal(HttpStatusCode.OK, (await factory.Anonymous().PostAsJsonAsync("/api/v1/auth/logout", new { refresh_token = refresh })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await Refresh(refresh)).StatusCode);
-        var session = factory.WithDb(db => db.LoopaSessions.Single(s => s.Id == sid));
-        Assert.NotNull(session.RevokedAt);
-        Assert.Empty(session.BackendCredential);
+        Assert.Null(await factory.Redis.GetHashAsync(RedisKeys.Session(sid))); // la sesión y su credencial se borran
     }
 
     [Fact]
-    public async Task The_gateway_token_authenticates_but_only_grants_its_own_scopes()
+    public async Task Suitecrm_decides_what_each_user_can_do_with_the_users_own_token()
     {
         var login = await (await factory.LoginAsync("cajero@espiga")).JsonAsync();
         var client = factory.Anonymous();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.GetProperty("access_token").GetString());
 
-        var response = await client.GetAsync("/api/v1/pagos"); // requiere pagos:read, que el cajero no tiene
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode); // autenticado (no 401) pero sin el scope
-        Assert.Equal("insufficient_scope", await response.CodeAsync());
+        var response = await client.GetAsync("/api/v1/pagos"); // el gateway lo deja pasar; SuiteCRM no le da la tesorería al cajero
+        Assert.Equal((HttpStatusCode.Forbidden, "forbidden"), (response.StatusCode, await response.CodeAsync()));
+        Assert.Contains(factory.SuiteCrm.Calls, c => c.Path == "/Api/V8/module/LP_LP_Pagos" && c.Token == FakeSuiteCrm.UserToken("u-cajero"));
+
+        Assert.Equal(HttpStatusCode.OK, (await (await factory.AsAsync("admin@espiga")).GetAsync("/api/v1/pagos")).StatusCode);
     }
 
     private Task<HttpResponseMessage> Refresh(string token) =>

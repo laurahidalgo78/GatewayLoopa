@@ -20,7 +20,7 @@ groups:
         expr: increase(agp_jobs_processed_total{outcome="Dead"}[15m]) > 0
         labels: { severity: high }
         annotations:
-          summary: "Trabajos en dead-letter (revisar tabla jobs con Status=Dead)"
+          summary: "Trabajos en dead-letter (revisar agp:jobs:dead en Redis)"
 
       - alert: SuiteCrmCircuitOpen
         expr: increase(agp_outbound_circuit_opened_total{integration=~"suitecrm.*"}[5m]) > 0

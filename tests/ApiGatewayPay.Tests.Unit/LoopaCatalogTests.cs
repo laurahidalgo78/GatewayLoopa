@@ -8,7 +8,7 @@ namespace ApiGatewayPay.Tests.Unit;
 
 public class LoopaProductServiceTests
 {
-    private static readonly LoopaContext Context = new(Guid.NewGuid(), "u-admin", "acc-1", "sg-1", "admin_comercio");
+    private static readonly LoopaContext Context = new(Guid.NewGuid(), "u-admin", "acc-1");
     private static readonly ProductDraft Draft = new("Pan", null, ProductType.Good, 100_000, null, 19m, null, TracksStock: false, Active: true);
 
     [Fact]
@@ -102,10 +102,37 @@ public class SuiteCrmCatalogMappingTests
     [Fact]
     public void Product_drafts_become_suitecrm_attributes_without_a_commerce()
     {
-        var attributes = SuiteCrmProducts.ToAttributes(new ProductDraft("Asesoría", "AS-1", ProductType.Service, 1_250_050, 800_000, 19m, null, false, true));
+        var attributes = SuiteCrmProducts.ToAttributes(new ProductDraft("Asesoría", "AS-1", ProductType.Service, 1_250_050, 800_000, 19m, null, false, true), "porcentaje_iva_c");
         Assert.Equal(("Service", 12500.50m, 8000m, 19m), (attributes["type"], attributes["price"], attributes["cost"], attributes["porcentaje_iva_c"]));
         Assert.False(attributes.ContainsKey("account_id_c")); // solo la creación lo agrega, desde el contexto
     }
+
+    [Fact]
+    public void Without_a_tax_field_in_suitecrm_only_untaxed_products_are_accepted_and_read_with_zero()
+    {
+        var untaxed = new ProductDraft("Pan", "PAN-1", ProductType.Good, 300_000, null, 0m, 10, true, true);
+        Assert.DoesNotContain("porcentaje_iva_c", SuiteCrmProducts.ToAttributes(untaxed, taxField: null).Keys);
+
+        var taxed = untaxed with { TaxPercentage = 19m };
+        Assert.Equal("product_tax_unavailable", Assert.Throws<AppException>(() => SuiteCrmProducts.ToAttributes(taxed, taxField: null)).Code);
+
+        var record = new SuiteCrmRecord("AOS_Products", "p1", new Dictionary<string, System.Text.Json.JsonElement>
+        {
+            ["porcentaje_iva_c"] = System.Text.Json.JsonDocument.Parse("\"19.00\"").RootElement,
+        });
+        Assert.Equal((0m, 19m), (SuiteCrmProducts.TaxPercentage(record, taxField: null), SuiteCrmProducts.TaxPercentage(record, "porcentaje_iva_c")));
+    }
+
+    [Theory]
+    [InlineData("", null)]
+    [InlineData("tax_c", "tax_c")]
+    [InlineData("porcentaje_iva_c", "porcentaje_iva_c")]
+    public void The_product_tax_field_is_configurable(string configured, string? expected) =>
+        Assert.Equal(expected, new SuiteCrmCatalog(new SuiteCrmOptions { ProductTaxField = configured }).ProductTaxField);
+
+    [Fact]
+    public void An_invalid_product_tax_field_stops_the_startup() =>
+        Assert.Throws<InvalidOperationException>(() => new SuiteCrmCatalog(new SuiteCrmOptions { ProductTaxField = "iva&filter[x]" }));
 
     /// <summary>Regresión: el contrato envía "type" (Good/Service) como atributo de AOS_Products.</summary>
     [Fact]

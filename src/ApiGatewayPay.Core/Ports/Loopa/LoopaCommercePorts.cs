@@ -6,7 +6,7 @@ namespace ApiGatewayPay.Core.Ports.Loopa;
 /// Quién opera y en qué comercio, tomado del token del gateway. El comercio nunca lo elige el cliente en cada petición:
 /// todo acceso al backend parte de CommerceId (aislamiento por grupo de seguridad, documento técnico §3.2).
 /// </summary>
-public sealed record LoopaContext(Guid SessionId, string UserId, string CommerceId, string SecurityGroupId, string Role)
+public sealed record LoopaContext(Guid SessionId, string UserId, string CommerceId)
 {
     /// <summary>Flujo de sistema sin usuario (p. ej. el webhook de pago): actúa con la cuenta de servicio, en nombre de un comercio.</summary>
     public bool IsSystem => SessionId == Guid.Empty;
@@ -15,7 +15,7 @@ public sealed record LoopaContext(Guid SessionId, string UserId, string Commerce
     /// Contexto de sistema acotado a un comercio. El comercio debe venir de un dato confiable del backend (p. ej. la venta
     /// encontrada por su orden de cobro), nunca de la petición.
     /// </summary>
-    public static LoopaContext ForSystem(string commerceId) => new(Guid.Empty, "system", commerceId, "", "system");
+    public static LoopaContext ForSystem(string commerceId) => new(Guid.Empty, "system", commerceId);
 }
 
 public interface ILoopaCommerceGateway

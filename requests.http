@@ -8,8 +8,9 @@
 ### =============================================================================================
 
 @base = http://localhost:8080
-@usuario = <usuario de SuiteCRM con perfil de Loopa>
+@usuario = <usuario de SuiteCRM>
 @clave = <contraseña>
+@comercio = <id del comercio en Accounts>
 
 ### ---------------------------------------------------------------------------------------------
 ### 0. Salud (sin token). /ready debe mostrar "suitecrm": Healthy.
@@ -17,13 +18,13 @@
 GET {{base}}/ready
 
 ### ---------------------------------------------------------------------------------------------
-### 1.1 Login. Devuelve access_token (5 min), refresh_token, role y comercio_id.
+### 1.1 Login. Devuelve access_token (5 min), refresh_token y comercio_id. SuiteCRM decide si el usuario puede ver ese comercio.
 ### ---------------------------------------------------------------------------------------------
 # @name login
 POST {{base}}/api/v1/auth/login
 Content-Type: application/json
 
-{ "username": "{{usuario}}", "password": "{{clave}}" }
+{ "username": "{{usuario}}", "password": "{{clave}}", "comercio_id": "{{comercio}}" }
 
 ### 1.2 Renovar el token. El refresh_token usado deja de servir: reutilizarlo cierra la sesión (detección de robo).
 # @name refresh
@@ -50,7 +51,7 @@ X-Device-Key: MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6z
 GET {{base}}/api/v1/productos?pagina=1&limite=20
 Authorization: Bearer {{login.response.body.$.access_token}}
 
-### 3.2 Crear producto (requiere productos:write: administrador o super admin). Se crea en AOS_Products del comercio.
+### 3.2 Crear producto en AOS_Products del comercio. Si el rol del usuario en SuiteCRM no lo permite → 403 forbidden.
 # @name crearProducto
 POST {{base}}/api/v1/productos
 Authorization: Bearer {{login.response.body.$.access_token}}
@@ -101,7 +102,7 @@ Idempotency-Key: prueba-venta-catalogo-0001
 { "tipoPago": "efectivo", "items": [ { "productoId": "{{crearProducto.response.body.$.id}}", "cantidad": 2 } ], "efectivoRecibidoMinor": 5000000 }
 
 ### 5.4 Venta con QR Bre-B: queda "pendiente" con el QR de cobro (pasarela simulada en desarrollo).
-###     El pago se confirma con el webhook (paso 5.6, desde PowerShell).
+###     El pago se confirma con el webhook firmado (Send-LoopaWebhook, guía de SuiteCRM, sección 14).
 # @name ventaQr
 POST {{base}}/api/v1/ventas
 Authorization: Bearer {{login.response.body.$.access_token}}
@@ -114,9 +115,16 @@ Idempotency-Key: prueba-venta-qr-0001
 GET {{base}}/api/v1/ventas/{{ventaQr.response.body.$.id}}/estado
 Authorization: Bearer {{login.response.body.$.access_token}}
 
+### 5.6 Avisos en tiempo real (Server-Sent Events). La respuesta queda abierta y muestra "venta.pagada" cuando llega el
+###     webhook. El cliente REST espera a que se cierre (vence con el access token, 5 min): para verlo en vivo use
+###     curl.exe -N -H "Authorization: Bearer <token>" http://localhost:8080/api/v1/eventos
+GET {{base}}/api/v1/eventos
+Authorization: Bearer {{login.response.body.$.access_token}}
+
 ### ---------------------------------------------------------------------------------------------
 ### 6. Factura electrónica de la venta en efectivo (proveedor DIAN simulado en desarrollo).
 ###    Requiere en la parametrización del comercio fe_habilitada_c = 1 y una resolución vigente.
+###    Con "PENDIENTE" en el nombre, el simulador la deja en Procesando (202) hasta su aviso a /api/v1/webhooks/facturacion.
 ### ---------------------------------------------------------------------------------------------
 POST {{base}}/api/v1/ventas/{{ventaEfectivo.response.body.$.id}}/facturar-electronica
 Authorization: Bearer {{login.response.body.$.access_token}}
@@ -126,12 +134,12 @@ Content-Type: application/json
   "nombre": "Cliente de Prueba SAS", "correo": "facturas@cliente-prueba.example", "regimen": "responsable_iva" }
 
 ### ---------------------------------------------------------------------------------------------
-### 7.1 Movimientos de tesorería (requiere pagos:read). Filtros: tipo=ingreso|egreso|transferencia_pasarela, desde, hasta
+### 7.1 Movimientos de tesorería (si SuiteCRM se los muestra al usuario). Filtros: tipo=ingreso|egreso|transferencia_pasarela, desde, hasta
 ### ---------------------------------------------------------------------------------------------
 GET {{base}}/api/v1/pagos?tipo=ingreso&pagina=1&limite=20
 Authorization: Bearer {{login.response.body.$.access_token}}
 
-### 7.2 Registrar un egreso (requiere pagos:write). Los ingresos no se registran aquí: nacen de las ventas.
+### 7.2 Registrar un egreso. Los ingresos no se registran aquí: nacen de las ventas.
 POST {{base}}/api/v1/pagos
 Authorization: Bearer {{login.response.body.$.access_token}}
 Content-Type: application/json

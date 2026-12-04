@@ -1,34 +1,27 @@
 namespace ApiGatewayPay.Core.Ports.Loopa;
 
 /// <summary>
-/// Identidad de los usuarios de Loopa en el backend (SuiteCRM): credenciales, grupos de seguridad (uno por comercio)
-/// y roles ACL. El núcleo no conoce tokens del backend: recibe una credencial opaca ya cifrada por el adaptador.
+/// Identidad de los usuarios de Loopa en el backend (SuiteCRM), que gestiona los roles y permisos: el gateway no los consulta.
+/// El núcleo no conoce tokens del backend: recibe una credencial opaca ya cifrada por el adaptador.
 /// </summary>
 public interface ILoopaIdentityGateway
 {
+    /// <summary>
+    /// Valida usuario y contraseña y lee el comercio con la credencial del propio usuario: si el backend no se lo deja ver
+    /// (no existe o no tiene permiso), <see cref="LoopaSignIn.Commerce"/> es null.
+    /// </summary>
     /// <returns>null si el usuario o la contraseña no son válidos.</returns>
-    Task<LoopaSignIn?> SignInAsync(string username, string password, CancellationToken ct);
-
-    /// <summary>Comercios cuyo grupo de seguridad es alguno de <paramref name="groups"/>.</summary>
-    Task<IReadOnlyList<LoopaCommerce>> FindCommercesAsync(IReadOnlyList<LoopaSecurityGroup> groups, CancellationToken ct);
-
-    /// <returns>null si el comercio no existe o no tiene grupo de seguridad.</returns>
-    Task<LoopaCommerce?> GetCommerceAsync(string commerceId, CancellationToken ct);
+    Task<LoopaSignIn?> SignInAsync(string username, string password, string commerceId, CancellationToken ct);
 }
 
 /// <param name="BackendCredential">Credencial para actuar en el backend en nombre del usuario, cifrada y opaca para el núcleo.</param>
-public sealed record LoopaSignIn(LoopaUser User, string BackendCredential);
+public sealed record LoopaSignIn(string UserId, LoopaCommerce? Commerce, string BackendCredential);
 
-/// <param name="AclRoles">Nombres de los roles ACL del usuario en el backend.</param>
-public sealed record LoopaUser(string UserId, IReadOnlyList<LoopaSecurityGroup> SecurityGroups, IReadOnlyList<string> AclRoles);
-
-public sealed record LoopaSecurityGroup(string Id, string Name);
-
-public sealed record LoopaCommerce(string Id, string Name, string SecurityGroupId, string? Status);
+/// <param name="SecurityGroupId">Grupo de seguridad del comercio en el backend (Accounts.security_group_id_c), si lo tiene.</param>
+public sealed record LoopaCommerce(string Id, string Name, string? SecurityGroupId, string? Status);
 
 /// <summary>Sesión de un usuario en su comercio activo. Su id (sid) es también la familia de refresh tokens del gateway.</summary>
-public sealed record LoopaSession(
-    Guid Id, string UserId, string CommerceId, string SecurityGroupId, string Role, IReadOnlyList<string> Scopes, DateTime ExpiresAt);
+public sealed record LoopaSession(Guid Id, string UserId, string CommerceId, string? SecurityGroupId, DateTime ExpiresAt);
 
 /// <param name="Version">Para concurrencia optimista: cada renovación de la credencial la incrementa.</param>
 public sealed record LoopaBackendCredential(string Value, long Version);

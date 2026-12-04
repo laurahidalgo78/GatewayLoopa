@@ -33,8 +33,10 @@ public static class EnvironmentGuard
                 "Loopa:OfflineBundle:SigningKeySecretName es obligatorio en producción (firma del paquete offline).");
             Require(errors, c["Secrets:Provider"] is "Vault" or "File" or "Environment", "Secrets:Provider no puede ser Config en producción.");
             Require(errors, !c.GetSection("DevSecrets").GetChildren().Any(), "La sección DevSecrets debe estar vacía en producción.");
-            Require(errors, c["Persistence:Provider"] != "Sqlite", "Persistence:Provider no puede ser Sqlite en producción.");
-            Require(errors, !c.GetValue<bool>("Persistence:AutoCreateSchema"), "Persistence:AutoCreateSchema debe ser false en producción (use los scripts de db/).");
+            // En memoria, las sesiones, la idempotencia y la numeración DIAN se perderían al reiniciar y no se compartirían entre instancias.
+            Require(errors, (c["Redis:Provider"] ?? "Redis") == "Redis", "Redis:Provider debe ser Redis en producción (InMemory es solo de desarrollo).");
+            Require(errors, !string.IsNullOrWhiteSpace(c["Redis:ConnectionStringSecretName"]),
+                "Redis:ConnectionStringSecretName es obligatorio en producción (la cadena de conexión lleva la contraseña).");
             Require(errors, c.GetValue("Security:RequireHttps", false), "Security:RequireHttps debe ser true en producción.");
 
             // SuiteCRM puede vivir en la red interna (AllowedPrivateNetworks acotado), pero siempre con TLS:

@@ -62,6 +62,14 @@ public sealed record ElectronicInvoice(
 public sealed record InvoiceSubmission(
     InvoiceStatus Status, string? Cufe, string? XmlUrl, string? PdfUrl, string? ProviderTransactionId, IReadOnlyList<string> Messages, string RawResponse);
 
+/// <summary>Aviso del proveedor de facturación ya verificado (firma, timestamp y nonce).</summary>
+/// <param name="EventId">Identificador de deduplicación: tipo de evento + id de transacción.</param>
+/// <param name="TransactionId">Id de transacción que el proveedor devolvió al recibir la factura (proveedor_tx_id_c).</param>
+public sealed record InvoiceNotification(string EventId, string EventType, string Nonce, string TransactionId);
+
+/// <summary>Factura encontrada por el id de transacción del proveedor, con su comercio y su venta.</summary>
+public sealed record InvoiceReference(string InvoiceId, string CommerceId, string SaleId, string FullNumber);
+
 /// <summary>Registro de LP_FacturacionElectronica.</summary>
 public sealed record InvoiceRecord(
     string Id, string FullNumber, string? Prefix, long? Number, InvoiceStatus? Status, string? Cufe, string? PdfUrl, string? XmlUrl,

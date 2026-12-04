@@ -10,7 +10,8 @@ namespace ApiGatewayPay.Tests.Integration;
 
 /// <summary>
 /// SuiteCRM simulado a nivel HTTP:
-/// - grants OAuth2 y relaciones nativas de usuarios (Users → SecurityGroups / ACLRoles), solo con la cuenta de servicio;
+/// - grants OAuth2 y permisos propios de SuiteCRM (roles y grupos), que el gateway no conoce: el cajero no crea productos ni
+///   ve la tesorería y un usuario de otro comercio no ve La Espiga; el gateway solo transmite el 403;
 /// - comercio, parametrización con secretos que nunca deben salir del gateway, perfiles públicos y catálogo con productos
 ///   ajenos o inactivos que el gateway debe descartar;
 /// - alta y edición de registros.
@@ -25,11 +26,11 @@ public sealed class FakeSuiteCrm
     private const string AccountPath = $"/Api/V8/module/Accounts/{LoopaApiFactory.AccountId}";
     private const string SettingsRelationshipPath = $"{AccountPath}/relationships/accounts_lp_lp_parametrizacion_1";
 
-    private static readonly Dictionary<string, (string UserId, string AclRole)> Users = new()
+    private static readonly Dictionary<string, string> Users = new()
     {
-        ["cajero@espiga"] = ("u-cajero", "Cajero / Vendedor POS"),
-        ["admin@espiga"] = ("u-admin", "Administrador de Comercio"),
-        ["sinperfil@espiga"] = ("u-sinperfil", "Ventas Generales"),
+        ["cajero@espiga"] = "u-cajero",
+        ["admin@espiga"] = "u-admin",
+        ["externo@otro"] = "u-externo",
     };
 
     private readonly ConcurrentQueue<SuiteCrmCall> _calls = new();
@@ -70,20 +71,21 @@ public sealed class FakeSuiteCrm
 
         var token = request.Headers.Authorization?.Parameter;
         _calls.Enqueue(new SuiteCrmCall(request.Method.Method, path, token, body));
-        var isUser = Users.Values.Any(u => UserToken(u.UserId) == token);
-        // Los módulos de identidad son de administración: un usuario de comercio no puede leerlos.
-        if (token != ServiceToken && (!isUser || path.StartsWith("/Api/V8/module/Users/", StringComparison.Ordinal)))
+        if (token != ServiceToken && !Users.Values.Any(id => UserToken(id) == token))
             return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+        if (DeniedBySuiteCrm(request.Method.Method, path, token, body))
+            return Json(HttpStatusCode.Forbidden, """{"errors":[{"status":"403","title":"Access Denied"}]}""", VndApi);
 
         var query = HttpUtility.ParseQueryString(request.RequestUri.Query);
+        // Como el SuiteCRM real: solo acepta filter[campo][eq]=valor (sintaxis OperatorKey).
+        if (query.AllKeys.OfType<string>().Any(k => k.EndsWith("][operator]", StringComparison.Ordinal) || k.EndsWith("][value]", StringComparison.Ordinal)))
+            return Json(HttpStatusCode.BadRequest, """{"errors":{"status":400,"title":null,"detail":"Filter operator operator is invalid"}}""", VndApi);
         return (request.Method.Method, path) switch
         {
-            ("GET", var p) when p.StartsWith("/Api/V8/module/Users/", StringComparison.Ordinal) => Identity(p),
-            ("GET", "/Api/V8/module/Accounts") => Data(query["filter[security_group_id_c][value]"] == LoopaApiFactory.SecurityGroupId ? $"[{Account}]" : "[]"),
             ("GET", AccountPath) => Data(Account),
             ("GET", SettingsRelationshipPath) => Data("""[{"type":"LP_LP_Parametrizacion","id":"par-espiga"}]"""),
             ("GET", "/Api/V8/module/LP_LP_Parametrizacion/par-espiga") => Data(Settings),
-            ("GET", "/Api/V8/module/LP_LP_PerfilEmpresa") => Data(Profiles(query["filter[slug_url_c][value]"])),
+            ("GET", "/Api/V8/module/LP_LP_PerfilEmpresa") => Data(Profiles(query["filter[slug_url_c][eq]"])),
             ("GET", "/Api/V8/module/AOS_Products") => Data($"[{Cafe},{ForeignProduct},{InactiveProduct}]"),
             ("GET", "/Api/V8/module/AOS_Products/prod-cafe") => Data(Cafe),
             ("GET", "/Api/V8/module/AOS_Products/prod-ajeno") => Data(ForeignProduct),
@@ -97,6 +99,7 @@ public sealed class FakeSuiteCrm
                 Record("LP_LP_Ventas", p[(p.LastIndexOf('/') + 1)..]) is { } sale ? Data(sale.ToJsonString()) : new HttpResponseMessage(HttpStatusCode.NotFound),
             ("POST", var p) when p.Contains("/relationships/", StringComparison.Ordinal) => Json(HttpStatusCode.OK, """{"meta":{"message":"ok"}}""", VndApi),
             ("GET", "/Api/V8/module/Contacts") => Data(Filtered("Contacts", query)),
+            ("GET", "/Api/V8/module/LP_LP_FacturacionElectronica") => Data(Filtered("LP_LP_FacturacionElectronica", query)),
             ("GET", "/Api/V8/module/Cases") => Data(Filtered("Cases", query, ForeignCase)),
             ("POST", "/Api/V8/module") => Create(body!),
             ("PATCH", "/Api/V8/module") => Update(body!),
@@ -112,12 +115,12 @@ public sealed class FakeSuiteCrm
         return parts.Length == 6 ? Record(parts[4], parts[5])?.ToJsonString() : null;
     }
 
-    /// <summary>Registros guardados que cumplen los filtros de igualdad (sintaxis del contrato), más los extra que se pasen.</summary>
+    /// <summary>Registros guardados que cumplen los filtros de igualdad (filter[campo][eq]=valor), más los extra que se pasen.</summary>
     private string Filtered(string type, System.Collections.Specialized.NameValueCollection query, params string[] extra)
     {
         var equalities = query.AllKeys.OfType<string>()
-            .Where(k => k.EndsWith("][operator]", StringComparison.Ordinal) && query[k] == "eq")
-            .Select(k => (Field: k["filter[".Length..k.IndexOf(']', StringComparison.Ordinal)], Value: query[k.Replace("[operator]", "[value]", StringComparison.Ordinal)]))
+            .Where(k => k.StartsWith("filter[", StringComparison.Ordinal) && k.EndsWith("][eq]", StringComparison.Ordinal))
+            .Select(k => (Field: k["filter[".Length..k.IndexOf(']', StringComparison.Ordinal)], Value: query[k]))
             .ToList();
         var matches = Records(type)
             .Where(r => equalities.All(e => r["attributes"]?[e.Field] is JsonValue v && v.ToString() == e.Value))
@@ -138,19 +141,6 @@ public sealed class FakeSuiteCrm
 
     private const string ForeignSale =
         """{"type":"LP_LP_Ventas","id":"venta-ajena","attributes":{"name":"VTA-AJENA","account_id_c":"otro-comercio","estado_pago_c":"Pagado"}}""";
-
-    private static HttpResponseMessage Identity(string path)
-    {
-        var parts = path.Split('/'); // "", Api, V8, module, Users, {id}, relationships, {enlace}
-        var user = Users.Values.FirstOrDefault(u => parts.Length == 8 && u.UserId == parts[5]);
-        if (user.UserId is null) return new HttpResponseMessage(HttpStatusCode.NotFound);
-        return parts[7] switch
-        {
-            "SecurityGroups" => Data($$$"""[{"type":"SecurityGroups","id":"{{{LoopaApiFactory.SecurityGroupId}}}","attributes":{"name":"SG_COMERCIO_900123456"}}]"""),
-            "aclroles" => Data($$$"""[{"type":"ACLRoles","id":"r-{{{user.UserId}}}","attributes":{"name":"{{{user.AclRole}}}"}}]"""),
-            _ => new HttpResponseMessage(HttpStatusCode.NotFound),
-        };
-    }
 
     private const string Account = $$$"""
         {"type":"Accounts","id":"{{{LoopaApiFactory.AccountId}}}","attributes":{"name":"Panadería La Espiga",
@@ -230,13 +220,23 @@ public sealed class FakeSuiteCrm
         }
     }
 
+    /// <summary>Permisos que en SuiteCRM dan los roles y grupos de seguridad de cada usuario.</summary>
+    private static bool DeniedBySuiteCrm(string method, string path, string? token, string? body)
+    {
+        if (token == UserToken("u-externo")) return path == AccountPath; // otro comercio: no ve La Espiga
+        if (token != UserToken("u-cajero")) return false;
+        if (method == "GET" && path == "/Api/V8/module/LP_LP_Pagos") return true; // el cajero no ve la tesorería
+        return method == "POST" && path == "/Api/V8/module" &&
+               (string?)JsonNode.Parse(body!)?["data"]?["type"] == "AOS_Products"; // ni crea productos
+    }
+
     private static HttpResponseMessage Token(JsonElement body)
     {
         var grant = body.GetProperty("grant_type").GetString();
         if (grant == "client_credentials" && body.GetProperty("client_secret").GetString() == "svc-secret") return TokenResponse(ServiceToken, null);
         if (grant == "password" && body.GetProperty("client_secret").GetString() == "user-secret" && body.GetProperty("password").GetString() == Password &&
-            Users.TryGetValue(body.GetProperty("username").GetString()!, out var user))
-            return TokenResponse(UserToken(user.UserId), "refresh-" + user.UserId);
+            Users.TryGetValue(body.GetProperty("username").GetString()!, out var userId))
+            return TokenResponse(UserToken(userId), "refresh-" + userId);
         return Json(HttpStatusCode.Unauthorized, """{"error":"invalid_grant"}""", "application/json");
     }
 

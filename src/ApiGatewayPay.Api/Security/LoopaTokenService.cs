@@ -1,5 +1,4 @@
 using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 using ApiGatewayPay.Core.Common;
 using ApiGatewayPay.Core.Ports.Loopa;
 using ApiGatewayPay.Core.UseCases.Loopa;
@@ -11,14 +10,14 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace ApiGatewayPay.Api.Security;
 
-/// <summary>Claims propios de los tokens de Loopa (además de sub, tid y scope).</summary>
+/// <summary>Claims propios de los tokens de Loopa (además de sub, tid y scope). No hay rol: los permisos los decide SuiteCRM.</summary>
 public static class LoopaClaims
 {
+    /// <summary>Grupo de seguridad del comercio en SuiteCRM (solo si el comercio lo tiene).</summary>
     public const string SecurityGroup = "sgid";
-    public const string Role = "role";
     public const string Session = "sid";
 
-    /// <summary>Contexto de Loopa del token: usuario (sub), comercio (tid), grupo de seguridad, rol y sesión.</summary>
+    /// <summary>Contexto de Loopa del token: usuario (sub), comercio (tid) y sesión (sid).</summary>
     public static LoopaContext GetLoopaContext(this HttpContext http)
     {
         var claims = http.RequestServices.GetRequiredService<IOptionsMonitor<AuthOptions>>().CurrentValue.Claims;
@@ -27,11 +26,9 @@ public static class LoopaClaims
         var commerceId = user.FindFirst(claims.Tenant)?.Value;
         if (commerceId is not { Length: > 0 and <= 64 } || !commerceId.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-'))
             throw AppException.Forbidden("tenant_required", "El token no contiene un comercio válido.");
-        if (!Guid.TryParseExact(user.FindFirst(Session)?.Value, "N", out var sessionId) ||
-            user.FindFirst(SecurityGroup)?.Value is not { Length: > 0 } securityGroupId ||
-            user.FindFirst(Role)?.Value is not { Length: > 0 } role)
+        if (!Guid.TryParseExact(user.FindFirst(Session)?.Value, "N", out var sessionId))
             throw AppException.Forbidden("loopa_session_required", "Se requiere una sesión de Loopa.");
-        return new LoopaContext(sessionId, subject, commerceId, securityGroupId, role);
+        return new LoopaContext(sessionId, subject, commerceId);
     }
 }
 
@@ -41,23 +38,24 @@ public sealed record LoopaTokenResponse(
     [property: JsonPropertyName("expires_in")] int ExpiresIn,
     [property: JsonPropertyName("refresh_token")] string RefreshToken,
     [property: JsonPropertyName("scope")] string Scope,
-    [property: JsonPropertyName("role")] string Role,
     [property: JsonPropertyName("comercio_id")] string CommerceId);
 
 /// <summary>
-/// Emisor de tokens de Loopa. El usuario se autentica contra SuiteCRM; el gateway emite su propio JWT
-/// (ES256) con user_id, comercio (tid), grupo de seguridad (sgid), rol y scopes, más un refresh token opaco con rotación
-/// y detección de reutilización. Los tokens de SuiteCRM nunca llegan al cliente: quedan cifrados en la sesión (sid).
+/// Emisor de tokens de Loopa. El usuario se autentica contra SuiteCRM; el gateway emite su propio JWT (ES256) con user_id,
+/// comercio (tid) y grupo de seguridad del comercio (sgid), más un refresh token opaco con rotación y detección de
+/// reutilización. Toda sesión recibe todos los scopes del gateway: qué puede hacer cada usuario lo decide SuiteCRM con su
+/// propio token, que nunca llega al cliente (queda cifrado en la sesión, sid).
 /// </summary>
 public sealed class LoopaTokenService(
     IOptionsMonitor<AuthOptions> options, GatewaySigningKey signingKey, LoopaLoginService login, ILoopaSessionStore sessions,
     RefreshTokenService refreshTokens, IMemoryCache cache, TimeProvider time, ILogger<LoopaTokenService> logger)
 {
     private const string PasswordAcr = "urn:agp:loa:pwd";
+    private static readonly string AllScopes = string.Join(' ', Scopes.Loopa);
     private static readonly string[] PasswordAmr = ["pwd"];
 
     /// <returns>null si las credenciales no son válidas o el usuario está bloqueado temporalmente (mismo resultado: sin enumeración).</returns>
-    public async Task<LoopaTokenResponse?> LoginAsync(string username, string password, string? commerceId, CancellationToken ct)
+    public async Task<LoopaTokenResponse?> LoginAsync(string username, string password, string commerceId, CancellationToken ct)
     {
         var o = options.CurrentValue.Loopa;
         var lockKey = "loopa-login-fail:" + username.Trim().ToLowerInvariant();
@@ -77,9 +75,8 @@ public sealed class LoopaTokenService(
         cache.Remove(lockKey);
 
         var now = time.GetUtcNow().UtcDateTime;
-        var grant = new SessionGrant(session.UserId, session.CommerceId, string.Join(' ', session.Scopes), "pwd", PasswordAcr, now);
-        var refresh = await refreshTokens.IssueAsync(grant, TimeSpan.FromMinutes(o.RefreshTokenMinutes), session.ExpiresAt - now, ct,
-            familyId: session.Id, familyExpiresAt: session.ExpiresAt);
+        var grant = new SessionGrant(session.UserId, session.CommerceId, AllScopes, "pwd", PasswordAcr, now);
+        var refresh = await refreshTokens.IssueAsync(grant, TimeSpan.FromMinutes(o.RefreshTokenMinutes), session.Id, session.ExpiresAt, ct);
         return Issue(session, now, refresh);
     }
 
@@ -108,7 +105,18 @@ public sealed class LoopaTokenService(
         var now = time.GetUtcNow().UtcDateTime;
         var expires = now.AddMinutes(o.Loopa.AccessTokenMinutes);
         if (expires > session.ExpiresAt) expires = session.ExpiresAt;
-        var scope = string.Join(' ', session.Scopes);
+        var claims = new Dictionary<string, object>
+        {
+            ["sub"] = session.UserId,
+            [o.Claims.Tenant] = session.CommerceId,
+            [o.Claims.Scope] = AllScopes,
+            [LoopaClaims.Session] = session.Id.ToString("N"),
+            ["amr"] = PasswordAmr,
+            ["acr"] = PasswordAcr,
+            ["auth_time"] = new DateTimeOffset(DateTime.SpecifyKind(authTime, DateTimeKind.Utc)).ToUnixTimeSeconds(),
+            ["jti"] = Guid.NewGuid().ToString("N"),
+        };
+        if (session.SecurityGroupId is { Length: > 0 } securityGroupId) claims[LoopaClaims.SecurityGroup] = securityGroupId;
         var token = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
             Issuer = o.Loopa.Issuer,
@@ -117,43 +125,8 @@ public sealed class LoopaTokenService(
             NotBefore = now,
             Expires = expires,
             SigningCredentials = new SigningCredentials(signingKey.Key, SecurityAlgorithms.EcdsaSha256),
-            Claims = new Dictionary<string, object>
-            {
-                ["sub"] = session.UserId,
-                [o.Claims.Tenant] = session.CommerceId,
-                [o.Claims.Scope] = scope,
-                [LoopaClaims.SecurityGroup] = session.SecurityGroupId,
-                [LoopaClaims.Role] = session.Role,
-                [LoopaClaims.Session] = session.Id.ToString("N"),
-                ["amr"] = PasswordAmr,
-                ["acr"] = PasswordAcr,
-                ["auth_time"] = new DateTimeOffset(DateTime.SpecifyKind(authTime, DateTimeKind.Utc)).ToUnixTimeSeconds(),
-                ["jti"] = Guid.NewGuid().ToString("N"),
-            },
+            Claims = claims,
         });
-        return new LoopaTokenResponse(token, "Bearer", (int)(expires - now).TotalSeconds, refreshToken, scope, session.Role, session.CommerceId);
+        return new LoopaTokenResponse(token, "Bearer", (int)(expires - now).TotalSeconds, refreshToken, AllScopes, session.CommerceId);
     }
-}
-
-/// <summary>Validación de arranque de los perfiles de Loopa: claves únicas y solo scopes conocidos.</summary>
-public static partial class LoopaAuthConfiguration
-{
-    public static void EnsureValid(IConfiguration config)
-    {
-        var errors = new List<string>();
-        var roles = config.GetSection(LoopaAccessOptions.Section).Get<LoopaAccessOptions>()?.Roles ?? [];
-        if (roles.Count == 0) errors.Add("Loopa:Access:Roles no define ningún perfil.");
-        foreach (var role in roles)
-        {
-            if (!RoleKey().IsMatch(role.Key)) errors.Add($"Loopa:Access:Roles: clave de perfil inválida ({role.Key}).");
-            if (string.IsNullOrWhiteSpace(role.AclRoleName)) errors.Add($"Loopa:Access:Roles:{role.Key}: falta AclRoleName.");
-            errors.AddRange(role.Scopes.Where(s => !Scopes.Loopa.Contains(s)).Select(s => $"Loopa:Access:Roles:{role.Key}: scope desconocido ({s})."));
-        }
-        errors.AddRange(roles.GroupBy(r => r.Key).Where(g => g.Count() > 1).Select(g => $"Loopa:Access:Roles: perfil duplicado ({g.Key})."));
-        if (errors.Count > 0)
-            throw new InvalidOperationException("Configuración de Loopa:Access inválida:\n - " + string.Join("\n - ", errors));
-    }
-
-    [GeneratedRegex("^[a-z][a-z_]{1,31}$")]
-    private static partial Regex RoleKey();
 }

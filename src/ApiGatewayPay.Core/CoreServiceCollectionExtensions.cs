@@ -18,11 +18,15 @@ public static class CoreServiceCollectionExtensions
         services.AddScoped<LoopaSaleService>();
         services.AddScoped<LoopaOfflineSyncService>();
         services.AddScoped<LoopaCaseService>();
+        services.AddScoped<WebhookIngestion>();
         services.AddScoped<LoopaPaymentWebhookService>();
         services.AddScoped<LoopaPaymentConfirmationService>();
         services.AddScoped<IJobHandler, ProcessLoopaPaymentWebhookHandler>();
         services.AddScoped<LoopaTreasuryService>();
         services.AddScoped<LoopaInvoiceService>();
+        services.AddScoped<LoopaInvoiceWebhookService>();
+        services.AddScoped<LoopaInvoiceConfirmationService>();
+        services.AddScoped<IJobHandler, ProcessLoopaInvoiceWebhookHandler>();
         return services;
     }
 }

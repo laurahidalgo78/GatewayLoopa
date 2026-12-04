@@ -10,7 +10,7 @@ namespace ApiGatewayPay.Tests.Unit;
 
 public class LoopaCaseTests
 {
-    private static readonly LoopaContext Context = new(Guid.NewGuid(), "u-cajero", "acc-1", "sg-1", "cajero");
+    private static readonly LoopaContext Context = new(Guid.NewGuid(), "u-cajero", "acc-1");
 
     [Fact]
     public void Lists_can_be_sorted_newest_first()

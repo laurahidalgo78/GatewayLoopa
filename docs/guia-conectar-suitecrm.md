@@ -13,8 +13,8 @@ La API Gateway consume **SuiteCRM API V8** (JSON:API + OAuth2) como núcleo de d
 | Filtros y paginación | `Infrastructure/SuiteCrm/SuiteCrmQuery.cs` | `filter[...]`, `page[number]`, `page[size]` |
 | Token de servicio | `Infrastructure/SuiteCrm/Auth/` | `client_credentials` con caché, renovación anticipada y una sola solicitud concurrente |
 | Salud | `Infrastructure/SuiteCrm/SuiteCrmHealthCheck.cs` | `suitecrm` en `GET /ready` (degradado si falla) |
-| Identidad | `Infrastructure/SuiteCrm/SuiteCrmIdentityGateway.cs` | Grant password + grupos de seguridad, roles ACL y comercio del usuario |
-| Login | `Core/UseCases/Loopa/LoopaLoginService.cs` | Perfil por rol ACL, comercio activo y sesión |
+| Identidad | `Infrastructure/SuiteCrm/SuiteCrmIdentityGateway.cs` | Grant password y comercio leído con el token del usuario |
+| Login | `Core/UseCases/Loopa/LoopaLoginService.cs` | Comercio visible para el usuario y sesión (los permisos y el estado del comercio los decide SuiteCRM) |
 | Tokens del gateway | `Api/Security/LoopaTokenService.cs` | JWT ES256 propio + refresh token con rotación |
 | Token por sesión | `Infrastructure/SuiteCrm/Auth/UserSessionTokenSource.cs` | Token de SuiteCRM del usuario, renovado con su refresh token |
 | Comercio | `Infrastructure/SuiteCrm/SuiteCrmCommerceGateway.cs`, `SuiteCrmCatalogGateway.cs` | Parametrización (lista blanca de campos) y catálogo filtrado por comercio |
@@ -23,10 +23,12 @@ La API Gateway consume **SuiteCRM API V8** (JSON:API + OAuth2) como núcleo de d
 | Micrositio | `Infrastructure/SuiteCrm/SuiteCrmPublicProfileGateway.cs` | Perfil público con lista blanca de campos, URLs https y caché |
 | Ventas | `Core/UseCases/Loopa/LoopaSaleService.cs`, `Core/UseCases/Loopa/LoopaSaleRegistrar.cs`, `Infrastructure/SuiteCrm/SuiteCrmSalesGateway.cs` | Venta, ítems, ingreso, idempotencia y compensación |
 | Cobro QR | `Infrastructure/Openpay/QrPaymentProviders.cs` | Interfaz de Openpay; simulador EMVCo para desarrollo; formato del webhook |
-| Confirmación de pago | `Core/UseCases/Loopa/LoopaPaymentServices.cs` | Webhook → bandeja → cola → consulta a la pasarela → venta pagada |
+| Confirmación de pago | `Core/UseCases/Loopa/LoopaPaymentServices.cs` | Webhook → bandeja → cola → consulta a la pasarela → venta pagada → aviso en tiempo real |
 | Tesorería | `Infrastructure/SuiteCrm/SuiteCrmTreasuryGateway.cs` | Movimientos de LP_Pagos del comercio |
 | Facturación | `Core/UseCases/Loopa/LoopaInvoiceService.cs`, `Infrastructure/SuiteCrm/SuiteCrmInvoiceGateway.cs` | Adquiriente, numeración y emisión DIAN |
 | Proveedor DIAN | `Infrastructure/Invoicing/InvoicingProviders.cs` | Interfaz del proveedor tecnológico; simulador para desarrollo |
+| Avisos de facturación | `Core/UseCases/Loopa/LoopaInvoiceWebhookServices.cs` | Aviso del proveedor → bandeja → cola → consulta al proveedor → factura aceptada o rechazada |
+| Tiempo real | `Infrastructure/Events/LoopaEventHub.cs`, `Api/Endpoints/LoopaEventEndpoints.cs` | `GET /api/v1/eventos` (Server-Sent Events) repartido entre instancias con Redis Pub/Sub |
 | Sincronización offline | `Core/UseCases/Loopa/LoopaOfflineSyncService.cs` | Ventas sin conexión por lote, conflictos y conciliación |
 | Soporte | `Core/UseCases/Loopa/LoopaCaseService.cs`, `Infrastructure/SuiteCrm/SuiteCrmCaseGateway.cs` | Casos (Cases) del comercio |
 
@@ -77,7 +79,7 @@ $env:Loopa__SuiteCrm__UserClient__ClientId = "<client_id password grant>"
 
 Opcional:
 
-- `Loopa__SuiteCrm__FilterStyle`: `OperatorValue` (sintaxis de `loopav1.json`, por defecto) u `OperatorKey` (sintaxis de la documentación de SuiteCRM V8). Ver la prueba de humo.
+- `Loopa__SuiteCrm__FilterStyle`: `OperatorKey` (por defecto, `filter[campo][eq]=valor`, la sintaxis de la documentación de SuiteCRM V8) u `OperatorValue` (`filter[campo][operator]=eq&filter[campo][value]=valor`, la del ejemplo "Filtrar Accounts" de `loopav1.json`). El SuiteCRM de Loopa solo acepta `OperatorKey`: con la otra responde `400 "Filter operator operator is invalid"` (confirmado en la prueba de humo).
 - `Loopa__SuiteCrm__Modules__<Entidad>` y `Loopa__SuiteCrm__Relationships__<Relación>`: sobrescriben los nombres por defecto, por ejemplo `Loopa__SuiteCrm__Modules__Ventas=LP_Ventas`. Las claves válidas son las de los enums `LoopaModule` y `LoopaRelationship`. Una clave o nombre inválido impide el arranque.
 
 ## 4. Red
@@ -96,53 +98,56 @@ El cliente saliente bloquea por diseño HTTP sin TLS y las redes privadas (anti-
 ## 5. Prueba de humo (antes de las fases de negocio)
 
 1. `GET /ready` debe mostrar `suitecrm: Healthy`. Si dice `suitecrm_credentials_rejected`, revisa `ClientId` y el secreto. Si dice `suitecrm_unreachable`, revisa la red o la URL.
-2. **Sintaxis de filtros:** lista `Accounts` con un filtro por `name`. Si el log muestra *"SuiteCRM devolvió N registros … que no cumplen el filtro"*, cambia `FilterStyle` a `OperatorKey`.
-3. **Formato de respuesta:** confirma si los atributos llegan como texto (`"1"`, `"41300.000000"`) y en qué formato llegan las fechas. El cliente acepta ambas variantes, pero conviene documentar la real.
-4. **Listado de relaciones:** prueba `GET /Api/V8/module/Accounts/{id}/relationships/accounts_lp_lp_parametrizacion_1`. No está en el contrato y lo necesitan las siguientes fases.
-5. **Inicio de sesión:** haz `POST /api/v1/auth/login` con un usuario de prueba de cada perfil y revisa `role` y `comercio_id` en la respuesta.
+2. **Sintaxis de filtros:** confirmada, `OperatorKey` (`filter[account_id_c][eq]=…`). Si el log muestra *"SuiteCRM rechazó la petición: 400 … Filter operator … is invalid"* o *"SuiteCRM devolvió N registros … que no cumplen el filtro"*, revisa `FilterStyle`.
+3. **Tipo de los registros:** SuiteCRM responde el nombre del objeto, que en los módulos nativos es singular (`Account`, `Contact`, `Case`) aunque se pida el módulo en plural; el gateway acepta ambas formas (confirmado en la prueba de humo).
+4. **Formato de respuesta:** confirmado, los atributos llegan como texto (`"1"`, `"17500.000000"`) y las fechas en ISO 8601 con zona (`2026-12-03T17:11:00+00:00`). El cliente acepta también números y fechas `yyyy-MM-dd HH:mm:ss`.
+5. **Listado de relaciones:** prueba `GET /Api/V8/module/Accounts/{id}/relationships/accounts_lp_lp_parametrizacion_1`. No está en el contrato y lo necesitan las siguientes fases.
+6. **Inicio de sesión:** haz `POST /api/v1/auth/login` con un usuario de prueba y el `comercio_id` de su comercio, y revisa `comercio_id` en la respuesta. Prueba también con un comercio ajeno: debe responder `403 commerce_not_allowed`.
+
+### Campos que el gateway necesita en SuiteCRM
+
+SuiteCRM rechaza (`400 Property … is invalid`) cualquier alta o edición con un campo que el módulo no tiene, y el gateway lo informa como `422 backend_rejected` (el motivo exacto queda en el log: *"SuiteCRM rechazó la petición: …"*). Estos son los campos que usa el gateway y que **no aparecen en los ejemplos de `loopav1.json`**, así que hay que confirmarlos en la instancia (por ejemplo con `GET /Api/V8/meta/fields/{módulo}`):
+
+| Módulo | Campos a confirmar | Estado en la prueba de humo |
+|---|---|---|
+| `AOS_Products` | `account_id_c` · impuesto (`tax`) | `account_id_c` ✅ · impuesto ❌ (decisión: por ahora sin impuesto) |
+| `LP_LP_Ventas` | **`account_id_c`**, `uuid_offline_c`, `qr_expiracion_c`, `comprobante_manual_url_c`, `qr_offline_bloqueado_c`, `fecha_creacion_dispositivo_c` | `account_id_c` ❌ (*Property account_id_c in LP_LP_Ventas module is invalid*) |
+| `LP_LP_VentaItems` | `venta_id_c`, `product_id_c` | Sin probar |
+| `LP_LP_Pagos` | **`account_id_c`**, `venta_id_c` | `account_id_c` ❌ (*Filter field account_id_c in LP_LP_Pagos module is not found*) |
+| `LP_LP_FacturacionElectronica` | `account_id_c`, `venta_id_c`, `contact_id_c` | Sin probar |
+| `Contacts` | `account_id_c`, `tipo_identificacion_c`, `numero_identificacion_c`, `digito_verificacion_c`, `regimen_tributario_c` | Sin probar |
+| `LP_LP_PerfilEmpresa` | `account_id_c` | Sin probar |
+| `Cases` | `account_id` (nativo) | ✅ |
+
+**`account_id_c` es el que más importa:** el gateway filtra **toda** consulta por el comercio del token con ese campo (aislamiento entre comercios, fail-closed), y el documento técnico lo define en `LP_Ventas` ("Comercio que realiza la venta"). Las relaciones `accounts_lp_lp_*_1` que tiene la instancia vinculan los mismos registros, pero la API V8 no permite filtrar por ellas (buscar una venta por su `Idempotency-Key` o por su cargo de Openpay obligaría a recorrer todas las ventas del comercio).
 
 ## 6. Inicio de sesión de usuarios
 
-El gateway emite su propio JWT y es el único punto de entrada para la App Móvil y el Portal Angular (documento técnico §3.2 y §6).
+El gateway emite su propio JWT y es el único punto de entrada para la App Móvil y el Portal Angular (documento técnico §6). **Los roles y permisos los gestiona SuiteCRM**: el gateway no consulta roles ni grupos.
 
 ```
-App/Angular ──POST /api/v1/auth/login {username, password[, comercio_id]}──▶ Gateway
-  Gateway ── grant password (UserClient) ──────────────────────────────────▶ SuiteCRM  → access token (sub = id del usuario)
-  Gateway ── cuenta de servicio: Users/{id}/relationships/SecurityGroups ──▶ SuiteCRM  → grupos (SG_COMERCIO_<NIT>)
-  Gateway ── cuenta de servicio: Users/{id}/relationships/aclroles ────────▶ SuiteCRM  → roles ACL → perfil y scopes
-  Gateway ── cuenta de servicio: Accounts?filter[security_group_id_c]=… ───▶ SuiteCRM  → comercio activo (account_id)
-App/Angular ◀── {access_token (JWT: sub, tid=account_id, sgid, role, scope, sid), refresh_token, role, comercio_id}
+App/Angular ──POST /api/v1/auth/login {username, password, comercio_id}──▶ Gateway
+  Gateway ── grant password (UserClient) ──────────────────────────────▶ SuiteCRM  → access token (sub = id del usuario)
+  Gateway ── token del USUARIO: GET Accounts/{comercio_id} ─────────────▶ SuiteCRM  → ¿se lo muestra? (sus roles y grupos deciden)
+App/Angular ◀── {access_token (JWT: sub, tid=comercio_id, sgid, scope, sid), refresh_token, comercio_id}
 ```
 
-- **Los tokens de SuiteCRM nunca llegan al cliente.** Quedan cifrados (AES-GCM) en la sesión (`loopa_sessions`). Cada petición de negocio usa el token del usuario, así que SuiteCRM también aplica sus roles y grupos (defensa en profundidad). Se renueva solo con su refresh token.
-- **Comercio activo:**
-  - Se cruza el id del grupo con `Accounts.security_group_id_c`, o su nombre si ahí se guarda el nombre.
-  - Si el usuario pertenece a varios comercios, debe enviar `comercio_id` (`409 commerce_required`).
-  - El perfil SuperAdmin puede operar cualquier comercio indicando `comercio_id`.
-  - Un grupo asignado a dos comercios se ignora, porque el aislamiento sería ambiguo.
+- **`comercio_id` es obligatorio:** es el id del comercio en `Accounts`.
+- **Acceso al comercio:** el gateway lo pide a SuiteCRM con el token del propio usuario. Si SuiteCRM se lo muestra, el usuario entra. Si no existe, o SuiteCRM responde que no tiene permiso, el login responde `403 commerce_not_allowed`.
+- **Permisos en cada operación:** toda sesión recibe todos los scopes del gateway. Cada petición de negocio viaja a SuiteCRM con el token del usuario, así que **SuiteCRM decide** qué puede hacer: si lo niega, el gateway responde `403 forbidden`.
+- **Grupo de seguridad (`sgid`):** si el comercio tiene `security_group_id_c`, va en el JWT, como pide el documento técnico. No se usa para decidir permisos.
+- **Los tokens de SuiteCRM nunca llegan al cliente.** Quedan cifrados (AES-GCM) en la sesión, en Redis, y se renuevan solos con su refresh token.
 - **Respuestas de error:**
   - `400 invalid_grant`: credenciales inválidas o bloqueo temporal (sin distinguir cuál).
-  - `403 loopa_profile_required`: el usuario no tiene un rol ACL de Loopa.
-  - `403 commerce_not_assigned`: el usuario no está asociado a ningún comercio.
-  - `403 commerce_not_allowed`: el `comercio_id` pedido no es del usuario.
+  - `400 validation_failed`: falta `comercio_id` u otro campo.
+  - `403 commerce_not_allowed`: el comercio no existe o SuiteCRM no le permite verlo al usuario.
 - **Sesión:** `POST /api/v1/auth/refresh` rota el refresh token; si se reutiliza uno ya usado, se revoca toda la sesión. `POST /api/v1/auth/logout` revoca la sesión y descarta los tokens de SuiteCRM.
 
 ### Requisitos en SuiteCRM
 
-- **Cliente `client_credentials` (cuenta de servicio):** su usuario asignado debe poder leer `Users`, `SecurityGroups`, `ACLRoles` y `Accounts`.
-- **Cliente `password`:** lo usan los usuarios de los comercios.
-- **Roles ACL:** deben llamarse como en `Loopa:Access:Roles:*:AclRoleName`. Por defecto son los del documento técnico: `SuperAdmin Loopa`, `Administrador de Comercio`, `Cajero / Vendedor POS` y `Contador / Auxiliar Facturación`.
-- **Grupos de seguridad:** cada comercio necesita su grupo, y `Accounts.security_group_id_c` debe guardar su id (o su nombre).
-
-### Perfiles y scopes por defecto (`Loopa:Access:Roles`, editable)
-
-| Perfil (`role`) | Scopes |
-|---|---|
-| `super_admin`, `admin_comercio` | Todos los de Loopa |
-| `contador` | `comercio:read`, `ventas:read`, `pagos:read`, `facturacion:emitir`, `casos:*` |
-| `cajero` | `comercio:read`, `productos:read`, `ventas:*`, `facturacion:emitir`, `casos:*`, `sync:offline` |
-
-Si un usuario tiene varios roles, sus scopes se suman y `role` es el de mayor precedencia (el orden de la lista).
+- **Cliente `password`:** lo usan los usuarios de los comercios para iniciar sesión.
+- **Cliente `client_credentials` (cuenta de servicio):** solo para flujos sin usuario (confirmación de pagos, micrositio público).
+- **Aislamiento entre comercios (responsabilidad de SuiteCRM):** los roles y grupos de seguridad deben hacer que cada usuario **solo vea su comercio** en `Accounts` y sus registros. Si un usuario puede ver todos los `Accounts`, podrá iniciar sesión en cualquier comercio.
 
 ### Configuración
 
@@ -154,9 +159,7 @@ $env:Auth__Loopa__SigningKeySecretName = "auth/loopa-signing-key" # producción:
 
 - **Desarrollo:** sin `SigningKeySecretName` se usa una clave efímera, y los tokens dejan de valer al reiniciar.
 - **Producción:** `EnvironmentGuard` exige clave persistente e `Issuer` https.
-- **Base de datos:**
-  - SQL Server: ejecuta `db/sqlserver/003 - Sesiones Loopa.sql`.
-  - SQLite de desarrollo: si `apigatewaypay-dev.db` ya existía, bórrala para que se cree la tabla `loopa_sessions`.
+- **Sesiones:** se guardan en Redis y vencen solas. En desarrollo (Redis en memoria) se pierden al reiniciar el gateway: vuelve a hacer login.
 
 ## 7. Contexto del comercio (`/api/v1/comercio/*`)
 
@@ -202,11 +205,15 @@ Paquete para el modo contingencia (§5.4): parametrización, plantilla EMVCo y c
 - Si `visual_productos_activa_c = 0` (datáfono de monto directo), el paquete no incluye productos.
 
 **Prueba de humo adicional:**
-- Revisa que el filtro por `account_id_c` funcione en `AOS_Products`. Si el log advierte registros descartados, revisa `FilterStyle`.
+- El filtro por `account_id_c` en `AOS_Products` funciona (confirmado en la prueba de humo). Si el log advierte registros descartados, revisa `FilterStyle`.
 - **Impuesto del producto:** `AOS_Products` no tiene campo nativo de impuesto (`vat` solo existe en `AOS_Products_Quotes`).
-  - Se lee de `porcentaje_iva_c`, el campo extendido de `aos_products_cstm` (como en `LP_VentaItems`), y viaja en el paquete como `porcentajeIva`.
+  - Se lee del campo configurado en `Loopa:SuiteCrm:ProductTaxField` (un campo extendido de `aos_products_cstm`) y viaja en el paquete como `porcentajeIva`.
   - Si el atributo no viene, viaja 0 (exento); un valor fuera de 0-100 se rechaza.
   - Confirma el campo en el diccionario de `aos_products_cstm`, y que todo producto gravado lo tenga diligenciado, para no vender sin IVA por un dato faltante.
+  - **Decisión del equipo (2026-12-03): por ahora los productos no llevan impuesto.** El documento técnico (§4.2, punto 6) define en `AOS_Products` el campo `tax (IVA/INC)`, pero no se creará por el momento. Por eso `Loopa:SuiteCrm:ProductTaxField` está vacío por defecto: los productos se leen con impuesto 0, `porcentajeIva` es opcional al crear o editar y solo se acepta 0 (otro valor → `422 product_tax_unavailable`, para no perder un impuesto en silencio). Las ventas y las facturas salen sin impuesto.
+  - **Para activarlo más adelante:** crear el campo en `AOS_Products` (decimal, 0-100, por defecto 0; desde Studio quedará con sufijo `_c`, p. ej. `tax_c`) y poner su nombre en `ProductTaxField`. No hay que cambiar código.
+  - **IVA o INC:** el documento dice "IVA/INC". Restaurantes y cafés suelen cobrar impuesto al consumo (INC, 8 %), que ante la DIAN es un impuesto distinto del IVA. Hoy el gateway trata el porcentaje como IVA en ventas y facturas; confirmar con el contador antes del proveedor DIAN real.
+  - **Vínculo con el comercio:** `account_id_c (Relate → Accounts)`, como define el documento y como usa el gateway. La relación `accounts_aos_products_loopa_1` que también existe en la instancia es adicional.
 
 ## 8. Catálogo y micrositio público
 
@@ -276,7 +283,7 @@ Datos del micrositio `loopa.co/t/{slug}`. La respuesta se arma con:
 | QR Bre-B | `Pendiente` + `openpay_charge_id_c`, `qr_breb_payload_c`, `qr_expiracion_c` | Un ítem por línea, vinculado | Lo crea el webhook de pago (siguiente fase) | Al pagarse |
 
 **Idempotencia y fallos:**
-- **Clave:** la `Idempotency-Key` (se recomienda un UUID del dispositivo) se guarda en `uuid_offline_c`. Una tabla local (`loopa_sale_requests`, script `db/sqlserver/004`) garantiza una sola venta por clave.
+- **Clave:** la `Idempotency-Key` (se recomienda un UUID del dispositivo) se guarda en `uuid_offline_c`. Una reserva en Redis (`agp:sale-request:<comercio>:<clave>`, por `Redis:RetentionDays`) garantiza una sola venta por clave.
 - **Reintentos:** la misma clave con el mismo contenido repite la respuesta (`Idempotent-Replayed: true`). Con otro contenido responde `422 idempotency_key_reused`, y mientras la primera petición sigue en curso, `409 sale_in_progress`.
 - **Compensación:** SuiteCRM no tiene transacciones. Si un paso falla, la venta se **anula** (no se borra), se cancela la orden de cobro si existía y la clave se libera: `503 sale_not_registered`, y el cliente reintenta con la misma clave.
 - **Revisión:** si la compensación también falla, la clave queda en revisión (`409 sale_needs_review`) y se emite la alerta `loopa_sale_needs_review`.
@@ -326,10 +333,10 @@ cola ─▶ venta por openpay_charge_id_c ─▶ CONSULTA a la pasarela (¿pagad
   | `loopa_payment_on_voided_sale` | Pago sobre una venta anulada o fallida (hay que devolverlo) |
   | `loopa_payment_amount_mismatch` | El monto pagado no coincide con el total de la venta |
 
-- **Eventos registrados sin acción:** `charge.created`, `charge.refunded` y `payout.succeeded` quedan en la bandeja (`webhook_inbox`), hasta definir cómo se tratan devoluciones y liquidaciones.
+- **Eventos registrados sin acción:** `charge.created`, `charge.refunded` y `payout.succeeded` quedan en la bandeja de webhooks (Redis), hasta definir cómo se tratan devoluciones y liquidaciones.
 - **Verificación (`Loopa:Payments:Webhooks`):** HMAC-SHA256 sobre `{timestamp}.{nonce}.{cuerpo}` en `X-Loopa-Signature`/`-Timestamp`/`-Nonce`, secreto `openpay/webhook-secret` y, opcionalmente, `AllowedCidrs`. Con el contrato de Openpay se ajusta su esquema real en el adaptador; el resto del flujo no cambia.
 - **Simulador (`Mock`):** toda orden que creó la instancia se considera pagada cuando llega su webhook firmado (sin comisión).
-- **Tiempo real:** no hay canal en tiempo real (WebSocket/Push, §5.1). La app confirma con `GET /api/v1/ventas/{id}/estado`.
+- **Tiempo real (§5.1, paso 7):** al quedar pagada, la venta se avisa con `venta.pagada` por `GET /api/v1/eventos` (sección 14). `GET /api/v1/ventas/{id}/estado` queda como polling de respaldo.
 
 ### `GET / POST /api/v1/pagos` (tesorería)
 
@@ -348,7 +355,7 @@ cola ─▶ venta por openpay_charge_id_c ─▶ CONSULTA a la pasarela (¿pagad
 
 ## 11. Facturación electrónica (`POST /api/v1/ventas/{id}/facturar-electronica`)
 
-Scope `facturacion:emitir` (cajero, contador y administrador). Cuerpo con los datos fiscales del adquiriente (§5.3):
+Scope `facturacion:emitir`; quién puede emitir lo decide SuiteCRM con el token del usuario. Cuerpo con los datos fiscales del adquiriente (§5.3):
 
 ```json
 { "tipoIdentificacion": "NIT", "numeroIdentificacion": "800197268", "digitoVerificacion": "4",
@@ -371,23 +378,41 @@ Scope `facturacion:emitir` (cajero, contador y administrador). Cuerpo con los da
   3. Envío al proveedor tecnológico.
   4. Si la DIAN acepta: `Aceptada_DIAN` con CUFE, XML, PDF, id de transacción y respuesta del proveedor. La venta queda `facturada_electronicamente_c = 1` y responde `201`.
   5. Si rechaza: `Rechazada_DIAN` con sus mensajes y `422 invoice_rejected`. Si el proveedor no responde: `Pendiente_Envio` y `503 invoicing_unavailable`.
-- **Numeración:** tabla local `loopa_invoices` (script `db/sqlserver/005`).
+- **Numeración:** en Redis, un contador por comercio y prefijo (`agp:invoice-seq:*`) y una reserva por venta (`agp:invoice:*`), sin vencimiento.
   - **Una factura por venta y un número por factura**, aun con peticiones simultáneas.
   - Los números son consecutivos dentro del rango, por comercio y prefijo.
   - Un **reintento** tras un rechazo o una caída reutiliza el mismo número y el mismo registro, sin huecos. El proveedor debe ser idempotente por número.
   - Una venta ya facturada devuelve su factura (`200`, `Idempotent-Replayed: true`).
   - Una emisión en curso responde `409 invoice_in_progress`; se puede retomar pasados 2 minutos.
-  - **Supuesto:** el gateway es el único emisor de esa resolución. Si se emitieron facturas por otro medio, hay que cargar la numeración en `loopa_invoices` antes de activar el gateway.
+  - **Supuesto:** el gateway es el único emisor de esa resolución. Si se emitieron facturas por otro medio, hay que fijar el último número en `agp:invoice-seq:<comercio>:<prefijo>` antes de activar el gateway.
 - **Proveedor (`Loopa:Invoicing:Adapter`):**
   - `None` (por defecto): `422 invoicing_unavailable`.
-  - `Mock` (solo desarrollo, prohibido en producción): acepta con un CUFE SHA-384 determinista por número y URL ficticias `.example`. Un adquiriente cuyo nombre contenga `RECHAZO` simula un rechazo.
+  - `Mock` (solo desarrollo, prohibido en producción): acepta con un CUFE SHA-384 determinista por número y URL ficticias `.example`. Un adquiriente cuyo nombre contenga `RECHAZO` simula un rechazo, y uno con `PENDIENTE` deja la factura en `Procesando` (`202`) hasta que llegue su aviso.
   - El adaptador real llegará con el contrato del proveedor (usa `fe_credenciales_api_c` con la cuenta de servicio).
+
+### Avisos del proveedor: `POST /api/v1/webhooks/facturacion` (sin usuario)
+
+Si la DIAN tarda, `POST .../facturar-electronica` responde `202` con la factura en `Procesando`, y el proveedor avisa el resultado después (§3.1: el gestor de webhooks "recibe notificaciones de Openpay y del proveedor de Facturación Electrónica").
+
+```
+Proveedor ── aviso firmado ──▶ verificar firma, timestamp y nonce (+ IP) ─▶ deduplicar (evento + transacción) ─▶ bandeja ─▶ cola
+cola ─▶ factura por proveedor_tx_id_c ─▶ CONSULTA al proveedor ─▶ Aceptada_DIAN o Rechazada_DIAN ─▶ aviso factura.actualizada
+```
+
+- **El aviso solo dispara el proceso:** el resultado se toma de una consulta autenticada al proveedor, como con Openpay. Un aviso falsificado no puede cambiar una factura.
+- **Respuesta:** `202` (aceptado), `200 duplicate` (mismo evento otra vez) o `401 webhook_rejected` (firma inválida o nonce repetido).
+- **Aceptada:** se guardan CUFE, XML y PDF; la venta queda `facturada_electronicamente_c = 1` y se avisa `factura.actualizada` con estado `aceptada`. Un aviso repetido no la procesa dos veces. Para el detalle, la app repite el `POST .../facturar-electronica`, que devuelve la factura emitida (`200`, `Idempotent-Replayed: true`).
+- **Rechazada:** `Rechazada_DIAN` con los mensajes, aviso con estado `rechazada` y `mensajes`. El número queda reservado: el siguiente `POST` lo reutiliza con los datos corregidos.
+- **Sin factura** con esa transacción (o con dos): alerta `loopa_invoice_without_record` y no se cambia nada.
+- **Verificación (`Loopa:Invoicing:Webhooks`):** el mismo esquema que Openpay, con su propio secreto `invoicing/webhook-secret` y, opcionalmente, `AllowedCidrs`. El cuerpo provisional es `{"type":"invoice.accepted","transaction":{"id":"<proveedor_tx_id_c>"}}`; se ajusta al formato real con el contrato del proveedor.
+- **Supuesto:** el proveedor identifica la factura con el id de transacción que devolvió al recibirla (`proveedor_tx_id_c`). Si el envío falló sin respuesta (`Pendiente_Envio`) no hay id; el siguiente `POST` reintenta con el mismo número.
+- **Cuenta de servicio:** necesita leer y editar `LP_FacturacionElectronica` y marcar la venta como facturada.
 
 **Pendientes y supuestos a confirmar:**
 - **Envío al comprador:** el envío de la factura por correo y WhatsApp (§5.3, paso 4) no está implementado. Normalmente lo hace el proveedor tecnológico; con WhatsApp se requiere su contrato.
 - **Campos de `Contacts`:** no aparecen en el contrato `digito_verificacion_c`, `regimen_tributario_c` ni `account_id_c`; se usan los mismos nombres que en Accounts. El nombre o la razón social se guarda en `last_name`.
 - **Totales de la factura:** se toman de la venta como en el ejemplo del contrato, donde el total incluye la propina. Confirmar con el proveedor y el contador si la propina debe ir fuera del total facturado.
-- **Claves de lista no confirmadas:** `Pendiente_Envio`, `Procesando`, `Rechazada_DIAN`, `Nota_Credito_Aplicada`, `No_Responsable_de_IVA`, `Regimen_Simple_RST`, `Gran_Contribuyente`. Las notas crédito no se emiten por el gateway.
+- **Claves de lista no confirmadas:** `Pendiente_Envio`, `Procesando`, `Rechazada_DIAN`, `Nota_Credito_Aplicada`, `Regimen_Simple_RST`, `Gran_Contribuyente`. Las notas crédito no se emiten por el gateway.
 
 ## 12. Sincronización offline (`POST /api/v1/sync/offline-batch`)
 
@@ -442,7 +467,7 @@ Permiso `sync:offline` (cajero y administrador). Al recuperar la conexión, la a
 
 ## 13. Casos de soporte (`GET` / `POST /api/v1/casos`)
 
-Módulo nativo `Cases`: tickets de soporte y reclamos del comercio, atendidos por el equipo de Loopa (§4.2 punto 10). Los cuatro perfiles tienen `casos:read` y `casos:write`; se usa el token del usuario.
+Módulo nativo `Cases`: tickets de soporte y reclamos del comercio, atendidos por el equipo de Loopa (§4.2 punto 10). Se usa el token del usuario: SuiteCRM decide quién puede ver y crear casos.
 
 - **`POST`:** cuerpo `{ "asunto", "descripcion", "prioridad" }`.
   - `prioridad` es `alta | media | baja` (por defecto `media`) y se guarda como `P1 | P2 | P3`.
@@ -454,8 +479,57 @@ Módulo nativo `Cases`: tickets de soporte y reclamos del comercio, atendidos po
   - Los registros de otro comercio se descartan aunque SuiteCRM los devuelva.
 - **Fuera de alcance:** el documento solo nombra `GET/POST /casos`, así que no hay detalle por caso ni hilo de comentarios (`AOP_Case_Updates`).
 
-**Supuestos a confirmar en la prueba de humo:**
-- **Vínculo con el comercio:** el campo nativo `account_id` de `Cases` (relación Accounts → Cases). Los módulos de Loopa usan `account_id_c`.
-- **Claves de estado:** `New` y `P1/P2/P3` vienen del contrato. Los demás estados se leen en las dos variantes de SuiteCRM: la clásica (`Assigned`, `Closed`…) y la de AOP (`Open_Assigned`, `Closed_Closed`…).
-- **Orden:** que la API V8 acepte `sort=-date_entered`.
-- **Permisos:** que los roles ACL de SuiteCRM permitan listar y crear casos.
+**Prueba de humo (2026-12-04, usuario admin):** ✅ crear y listar funcionan contra el SuiteCRM de Loopa.
+- **Vínculo con el comercio:** el campo nativo `account_id` de `Cases` crea y filtra bien (confirmado). Los módulos de Loopa usan `account_id_c`.
+- **Claves de estado:** `New` y `P1/P2/P3` confirmadas (el caso nace `nuevo` y la prioridad `alta` se guarda como `P1`). Los demás estados se leen en las dos variantes de SuiteCRM: la clásica (`Assigned`, `Closed`…) y la de AOP (`Open_Assigned`, `Closed_Closed`…).
+- **Orden:** la API V8 acepta `sort=-date_entered` (confirmado).
+- **Permisos:** confirmado con el administrador; falta probar con un usuario de rol cajero.
+
+## 14. Tiempo real (`GET /api/v1/eventos`)
+
+Canal de notificaciones hacia las apps (§3.1: "notifica al frontend en tiempo real"; §5.1, paso 7: pantalla verde de "Pago Exitoso"; Fase 2: "canal de notificaciones en tiempo real hacia clientes"). Usa **Server-Sent Events**: la app abre una conexión y el gateway le escribe cada aviso de su comercio. Solo va del gateway a la app, que es lo que se necesita; WebSocket o notificaciones push (Firebase) no aportan aquí y requieren más infraestructura.
+
+- **Conexión:** `GET /api/v1/eventos` con `Authorization: Bearer <access_token>` (scope `ventas:read`). En el navegador, `EventSource` no envía cabeceras: use un cliente SSE basado en `fetch` (p. ej. `@microsoft/fetch-event-source` en Angular). En la app móvil, una petición HTTP que lea la respuesta por líneas.
+- **Formato de cada aviso:**
+
+  ```
+  id: 0193a7c2e4f17c3a9b0e5d1f2a3b4c5d
+  event: venta.pagada
+  data: {"id":"…","tipo":"venta.pagada","fecha":"2026-12-02T15:04:05Z","ventaId":"…","codigo":"VTA-20261202-1A2B3C4D","estado":"pagado","totalMinor":3000000}
+  ```
+
+  | Evento | Cuándo | Datos |
+  |---|---|---|
+  | `venta.pagada` | Openpay confirmó un cobro QR (después de consultar la pasarela) | `ventaId`, `codigo`, `estado` = `pagado`, `totalMinor` |
+  | `factura.actualizada` | El proveedor avisó el resultado de la DIAN | `ventaId`, `facturaId`, `numero`, `estado` = `aceptada` \| `rechazada`, `mensajes` (si se rechazó) |
+
+- **Solo lo mínimo:** los avisos llevan identificadores y estado. El detalle se consulta con los endpoints de siempre, con el token del usuario, así SuiteCRM sigue decidiendo qué ve cada uno.
+- **Aislamiento:** cada conexión recibe solo los avisos del comercio de su token (`tid`).
+- **Duración:** la conexión se cierra al vencer el access token (5 min) o a los `Loopa:Events:MaxStreamSeconds`. La app reconecta con un token vigente; un token revocado deja de recibir avisos. Las líneas `: keepalive` (cada `KeepAliveSeconds`, 20 s) solo mantienen viva la conexión.
+- **Si la app no estaba conectada:** el aviso se pierde (Redis Pub/Sub no guarda mensajes). Por eso `GET /api/v1/ventas/{id}/estado` sigue siendo el polling de respaldo (§6): la app lo consulta al reconectar o si no recibe el aviso a tiempo.
+- **Límites:** 3 conexiones por sesión (`429 too_many_connections`) y `MaxConnections` por instancia.
+- **Varias instancias:** los avisos se publican en Redis Pub/Sub (`agp:events`) y cada instancia los entrega a sus conexiones, aunque el webhook se haya procesado en otra.
+- **Proxies e ingress:** no deben acumular la respuesta (el gateway envía `X-Accel-Buffering: no`) y su timeout de lectura debe superar `KeepAliveSeconds`.
+
+### Probar los avisos en desarrollo
+
+Con los simuladores (`Mock`), los avisos los envía quien prueba, firmados con el secreto de sandbox de `appsettings.Development.json` (`DevSecrets`). En PowerShell:
+
+```powershell
+function Send-LoopaWebhook($url, $secreto, $tipo, $transaccion) {
+  $body = '{"type":"' + $tipo + '","transaction":{"id":"' + $transaccion + '"}}'
+  $ts = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+  $nonce = [guid]::NewGuid().ToString('N')
+  $hmac = [System.Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($secreto))
+  $firma = -join ($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes("$ts.$nonce.$body")) | ForEach-Object { $_.ToString('x2') })
+  Invoke-RestMethod -Method Post -Uri $url -ContentType 'application/json' -Body $body `
+    -Headers @{ 'X-Loopa-Timestamp' = "$ts"; 'X-Loopa-Nonce' = $nonce; 'X-Loopa-Signature' = "v1=$firma" }
+}
+
+# Pago QR: openpay_charge_id_c de la venta (LP_Ventas) y el secreto sandbox/openpay/webhook-secret
+Send-LoopaWebhook 'http://localhost:8080/api/v1/webhooks/openpay' '<secreto>' 'charge.succeeded' '<openpay_charge_id_c>'
+# Factura en Procesando (adquiriente con PENDIENTE): proveedor_tx_id_c de LP_FacturacionElectronica y sandbox/invoicing/webhook-secret
+Send-LoopaWebhook 'http://localhost:8080/api/v1/webhooks/facturacion' '<secreto>' 'invoice.accepted' '<proveedor_tx_id_c>'
+```
+
+Para ver los avisos, abra antes `GET /api/v1/eventos` en otra ventana, por ejemplo con `curl.exe -N -H "Authorization: Bearer <access_token>" http://localhost:8080/api/v1/eventos`. Postman también muestra la respuesta a medida que llega.

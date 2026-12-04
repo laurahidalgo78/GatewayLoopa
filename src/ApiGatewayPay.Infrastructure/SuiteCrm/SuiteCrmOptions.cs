@@ -17,6 +17,18 @@ public sealed class LoopaInvoicingOptions
 {
     /// <summary>None (sin facturación) | Mock (simulador, solo desarrollo). El adaptador real llegará con el contrato del proveedor.</summary>
     public string Adapter { get; set; } = "None";
+
+    /// <summary>
+    /// Verificación de POST /api/v1/webhooks/facturacion (avisos del resultado de la DIAN): mismo esquema que el de la pasarela,
+    /// con su propio secreto. Se ajusta al esquema real del proveedor con su contrato.
+    /// </summary>
+    public Core.Ports.Webhooks.WebhookSecurityOptions Webhooks { get; set; } = new()
+    {
+        SignatureHeader = "X-Loopa-Signature",
+        TimestampHeader = "X-Loopa-Timestamp",
+        NonceHeader = "X-Loopa-Nonce",
+        SecretName = "invoicing/webhook-secret",
+    };
 }
 
 /// <summary>Pasarela de cobro QR Bre-B (Openpay).</summary>
@@ -60,7 +72,15 @@ public sealed class SuiteCrmOptions
     /// <summary>Cliente OAuth2 con el que inician sesión los usuarios de los comercios (password grant).</summary>
     public SuiteCrmOAuthClient UserClient { get; set; } = new() { ClientSecretName = "suitecrm/user-client-secret" };
 
-    public SuiteCrmFilterStyle FilterStyle { get; set; } = SuiteCrmFilterStyle.OperatorValue;
+    public SuiteCrmFilterStyle FilterStyle { get; set; } = SuiteCrmFilterStyle.OperatorKey;
+
+    /// <summary>
+    /// Campo de impuesto del producto en AOS_Products: porcentaje 0-100 (el documento técnico lo llama "tax (IVA/INC)").
+    /// Vacío por defecto: el equipo decidió (2026-12-03) dejar por ahora los productos sin impuesto. Así los productos se leen
+    /// con 0 y solo se aceptan altas y ediciones con porcentajeIva 0, para no perder un impuesto en silencio. Cuando SuiteCRM
+    /// tenga el campo, basta con poner aquí su nombre (p. ej. tax_c).
+    /// </summary>
+    public string ProductTaxField { get; set; } = "";
     public int MaxPageSize { get; set; } = 100;
 
     /// <summary>Sobrescrituras de nombres de módulo (clave = <see cref="LoopaModule"/>). Por defecto, los de loopav1.json.</summary>

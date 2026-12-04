@@ -1,7 +1,4 @@
-using System.Globalization;
 using System.Net;
-using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json.Nodes;
 using ApiGatewayPay.Infrastructure.Crypto;
 
@@ -58,7 +55,7 @@ public class LoopaPaymentTests(LoopaApiFactory factory) : IClassFixture<LoopaApi
         var response = await SendWebhookAsync("charge.succeeded", "tr_falso", secret: variant == "firma-incorrecta" ? "otro-secreto" : null, sign: variant != "sin-firma");
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Equal("webhook_rejected", await response.CodeAsync());
-        Assert.False(factory.WithDb(db => db.WebhookInbox.Any(w => w.EventId == "charge.succeeded:tr_falso")));
+        Assert.Null(await factory.WebhookAsync("openpay", "charge.succeeded:tr_falso"));
     }
 
     [Fact]
@@ -70,7 +67,7 @@ public class LoopaPaymentTests(LoopaApiFactory factory) : IClassFixture<LoopaApi
     }
 
     [Fact]
-    public async Task Movements_are_listed_only_for_the_commerce_and_only_for_treasury_profiles()
+    public async Task Movements_are_listed_only_for_the_commerce_and_only_for_users_suitecrm_allows()
     {
         var sale = await (await Cashier()).PostJsonAsync("/api/v1/ventas", new { tipoPago = "efectivo", montoMinor = 55_000 }, HttpExtensions.NewKey());
         var saleId = (await sale.JsonAsync()).GetProperty("id").GetString();
@@ -117,7 +114,7 @@ public class LoopaPaymentTests(LoopaApiFactory factory) : IClassFixture<LoopaApi
     }
 
     [Theory]
-    [InlineData("cajero@espiga", """{"tipo":"egreso","medioPago":"efectivo","montoMinor":1000,"concepto":"Insumos"}""", 403, "insufficient_scope")]
+    [InlineData("cajero@espiga", """{"tipo":"egreso","medioPago":"efectivo","montoMinor":1000,"concepto":"Insumos"}""", 403, "forbidden")] // lo niega SuiteCRM
     [InlineData("admin@espiga", """{"tipo":"ingreso","medioPago":"efectivo","montoMinor":1000,"concepto":"Ingreso inventado"}""", 400, "validation_failed")]
     [InlineData("admin@espiga", """{"tipo":"egreso","medioPago":"efectivo","montoMinor":1000,"comisionMinor":10,"concepto":"Insumos"}""", 400, "invalid_fee")]
     [InlineData("admin@espiga", """{"tipo":"egreso","medioPago":"efectivo","montoMinor":1000,"concepto":"Insumos","fecha":"2099-01-01T00:00:00Z"}""", 400, "future_date")]
@@ -155,31 +152,8 @@ public class LoopaPaymentTests(LoopaApiFactory factory) : IClassFixture<LoopaApi
         Assert.Fail("La venta no quedó pagada.");
     }
 
-    private async Task<string?> WaitForInboxResultAsync(string eventId)
-    {
-        for (var i = 0; i < 100; i++)
-        {
-            var result = factory.WithDb(db => db.WebhookInbox.Where(w => w.EventId == eventId).Select(w => w.Result).FirstOrDefault());
-            if (result is not null) return result;
-            await Task.Delay(100);
-        }
-        return null;
-    }
+    private Task<string?> WaitForInboxResultAsync(string eventId) => factory.WaitForWebhookResultAsync("openpay", eventId);
 
-    private Task<HttpResponseMessage> SendWebhookAsync(string type, string transactionId, string? nonce = null, string? secret = null, bool sign = true)
-    {
-        var body = Encoding.UTF8.GetBytes($$$"""{"type":"{{{type}}}","event_date":"2026-12-01T15:00:00-05:00","transaction":{"id":"{{{transactionId}}}","status":"completed"}}""");
-        var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        nonce ??= HmacSignature.NewNonce();
-        var request = new HttpRequestMessage(HttpMethod.Post, WebhookUrl) { Content = new ByteArrayContent(body) };
-        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-        request.Headers.Add("X-Loopa-Timestamp", timestamp.ToString(CultureInfo.InvariantCulture));
-        request.Headers.Add("X-Loopa-Nonce", nonce);
-        if (sign)
-        {
-            var key = Encoding.UTF8.GetBytes(secret ?? factory.Secret("openpay/webhook-secret"));
-            request.Headers.Add("X-Loopa-Signature", "v1=" + HmacSignature.Compute(key, timestamp, nonce, body));
-        }
-        return factory.Anonymous().SendAsync(request);
-    }
+    private Task<HttpResponseMessage> SendWebhookAsync(string type, string transactionId, string? nonce = null, string? secret = null, bool sign = true) =>
+        factory.SendWebhookAsync(WebhookUrl, "openpay/webhook-secret", type, transactionId, nonce, secret, sign);
 }

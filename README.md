@@ -1,8 +1,8 @@
 # ApiGatewayPay
 
-API Gateway de **Loopa**: punto único de entrada para la App Móvil y el Portal Angular, y fachada segura sobre **SuiteCRM API V8** (JSON:API + OAuth2), que es el backend y la fuente de verdad de los datos de negocio. Expone solo los endpoints del documento técnico de Loopa (§6). La pasarela de pagos (Openpay) y el proveedor de facturación DIAN se conectan mediante adaptadores; mientras no haya contrato, hay simuladores solo para desarrollo.
+API Gateway de **Loopa**: punto único de entrada para la App Móvil y el Portal Angular, y fachada segura sobre **SuiteCRM API V8** (JSON:API + OAuth2), que es el backend y la fuente de verdad de los datos de negocio. Expone los endpoints del documento técnico de Loopa (§6), más el canal en tiempo real y el receptor de avisos del proveedor de facturación que pide su §3.1. La pasarela de pagos (Openpay) y el proveedor de facturación DIAN se conectan mediante adaptadores; mientras no haya contrato, hay simuladores solo para desarrollo.
 
-**Stack**: ASP.NET Core / .NET 10 (LTS) · EF Core (SQL Server / SQLite) · Polly (resiliencia) · OpenTelemetry · xUnit. Arquitectura hexagonal: `Api` → `Infrastructure` → `Core`.
+**Stack**: ASP.NET Core / .NET 10 (LTS) · Redis (StackExchange.Redis) · Polly (resiliencia) · OpenTelemetry · xUnit. Arquitectura hexagonal: `Api` → `Infrastructure` → `Core`.
 
 ## Arranque rápido (Windows, Visual Studio o CLI)
 
@@ -17,13 +17,22 @@ dotnet user-secrets --project $p set "DevSecrets:sandbox/suitecrm/user-client-se
 dotnet user-secrets --project $p set "Loopa:SuiteCrm:Http:AllowedPrivateNetworks:0" "<ip>/32"   # solo si SuiteCRM está en una IP privada
 
 # 2) Arranque y pruebas
-dotnet run --project src/ApiGatewayPay.Api          # http://localhost:8080 (Development: SQLite + pasarela y DIAN simuladas)
-dotnet test                                          # 322 tests unitarios + 104 de integración (SuiteCRM simulado)
+dotnet run --project src/ApiGatewayPay.Api          # http://localhost:8080 (Development: Redis en memoria + pasarela y DIAN simuladas)
+dotnet test                                          # 357 tests unitarios + 112 de integración (SuiteCRM simulado)
 ```
 
 El gateway **no arranca sin SuiteCRM configurado**: valida la URL y los clientes OAuth2 al iniciar y lista lo que falta. En Visual Studio: abre `ApiGatewayPay.sln`, ejecuta el perfil **ApiGatewayPay.Api** y recorre `requests.http` en orden (todas las peticiones, con el token y los ids encadenados). Con `docker compose`, la misma configuración va en `.env` (copia de `.env.example`).
 
-Los usuarios son los de SuiteCRM: inician sesión con su cuenta y su perfil (rol ACL) define qué pueden hacer. Los perfiles y sus permisos están en `Loopa:Access:Roles`.
+**Redis** (documento técnico §3.1) guarda el estado técnico del gateway: sesiones, refresh tokens, idempotencia, numeración de facturas DIAN, webhooks y su cola, y reparte los avisos en tiempo real entre instancias (Pub/Sub). Los datos de negocio viven en SuiteCRM. En desarrollo, `Redis:Provider=InMemory` (lo trae `appsettings.Development.json`) lo simula en memoria: no hay que instalar nada, pero todo se borra al reiniciar y hay que volver a iniciar sesión. Para probar con un Redis real:
+
+```powershell
+docker run -d --name agp-redis -p 127.0.0.1:6379:6379 redis:7.4.2-alpine   # o Redis dentro de WSL
+dotnet user-secrets --project src/ApiGatewayPay.Api set "Redis:Provider" "Redis"   # usa localhost:6379
+```
+
+En producción el gateway exige Redis real (`Redis:ConnectionStringSecretName`); ver el [checklist](docs/checklist-produccion.md).
+
+Los usuarios son los de SuiteCRM: inician sesión con su cuenta y el `comercio_id` con el que van a operar. **Los roles y permisos los gestiona SuiteCRM**: cada operación viaja con el token del propio usuario y SuiteCRM decide si la permite.
 
 > `appsettings.Development.json` contiene **solo secretos aleatorios de sandbox** (cifrado de sesiones y pasarela simulada). No se publica en la imagen, y en producción la aplicación se niega a arrancar si esa sección tiene contenido.
 
@@ -37,7 +46,8 @@ Los usuarios son los de SuiteCRM: inician sesión con su cuenta y su perfil (rol
 | `GET /api/v1/productos` · `POST` · `PUT /{id}` | `productos:read` / `productos:write` |
 | `GET /api/public/v1/perfil/{slug}` (micrositio) | público + límite por IP |
 | `POST /api/v1/ventas` (cabecera `Idempotency-Key`) · `GET /api/v1/ventas/{id}/estado` | `ventas:write` / `ventas:read` |
-| `POST /api/v1/webhooks/openpay` | firma + timestamp + nonce + IP |
+| `POST /api/v1/webhooks/openpay` · `POST /api/v1/webhooks/facturacion` | firma + timestamp + nonce + IP |
+| `GET /api/v1/eventos` (avisos en tiempo real, Server-Sent Events) | `ventas:read` |
 | `GET /api/v1/pagos` · `POST` (`Idempotency-Key`) | `pagos:read` / `pagos:write` |
 | `POST /api/v1/ventas/{id}/facturar-electronica` | `facturacion:emitir` |
 | `POST /api/v1/sync/offline-batch` (idempotente por `uuidOffline`) | `sync:offline` |
@@ -62,6 +72,5 @@ Contrato completo: `contracts/openapi.v1.json`, y `/openapi/v1.json` en desarrol
 ## DevOps
 
 - `Dockerfile`: multi-stage, runtime *chiseled* sin shell, usuario no root, restore con lock files.
-- `docker-compose.yml`: API + SQL Server, con perfiles opcionales `observability` (OTel Collector + Prometheus con `deploy/alerts.yml`) y `vault`. Copia `.env.example` a `.env`.
+- `docker-compose.yml`: API + Redis (con persistencia AOF, como en producción), con perfiles opcionales `observability` (OTel Collector + Prometheus con `deploy/alerts.yml`) y `vault`. Copia `.env.example` a `.env`.
 - `.github/workflows/ci.yml`: build (warnings como errores), tests, NuGet audit / dependencias vulnerables, dependency review, CodeQL, gitleaks, Trivy (imagen y Dockerfile), SBOM y publicación firmada con cosign.
-- `db/sqlserver/`: tablas técnicas del gateway (sesiones, tokens, idempotencia, numeración de facturas, webhooks) y permisos mínimos, cada script con su rollback. Los datos de negocio viven en SuiteCRM.

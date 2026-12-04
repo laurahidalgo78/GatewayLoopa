@@ -9,6 +9,15 @@ public interface ISuiteCrmTokenSource
     ValueTask<string> RenewAsync(string rejectedToken, CancellationToken ct);
 }
 
+/// <summary>Token recién emitido por SuiteCRM, usado una sola vez (p. ej. en el login, antes de crear la sesión). No se renueva.</summary>
+public sealed class FixedTokenSource(string accessToken) : ISuiteCrmTokenSource
+{
+    public ValueTask<string> GetAccessTokenAsync(CancellationToken ct) => ValueTask.FromResult(accessToken);
+
+    public ValueTask<string> RenewAsync(string rejectedToken, CancellationToken ct) =>
+        ValueTask.FromException<string>(new SuiteCrmCredentialsRejectedException("SuiteCRM rechazó el token recién emitido."));
+}
+
 /// <summary>
 /// Token de la cuenta de servicio (client_credentials) con caché, renovación anticipada y protección contra estampidas:
 /// muchas peticiones concurrentes con el token vencido provocan una sola solicitud al endpoint de token.

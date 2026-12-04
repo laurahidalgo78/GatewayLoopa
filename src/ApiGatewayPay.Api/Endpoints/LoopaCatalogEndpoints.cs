@@ -2,7 +2,6 @@ using ApiGatewayPay.Api.Contracts;
 using ApiGatewayPay.Api.Security;
 using ApiGatewayPay.Core.Common;
 using ApiGatewayPay.Core.UseCases.Loopa;
-using Microsoft.Extensions.Options;
 
 namespace ApiGatewayPay.Api.Endpoints;
 
@@ -24,29 +23,24 @@ public static class LoopaCatalogEndpoints
             .WithSummary("Micrositio público del comercio (sin autenticación)");
     }
 
-    private static async Task<IResult> List(HttpContext http, LoopaProductService service, IOptionsMonitor<AuthOptions> auth,
-        int? pagina, int? limite, bool? activo, CancellationToken ct)
+    private static async Task<IResult> List(HttpContext http, LoopaProductService service, int? pagina, int? limite, bool? activo, CancellationToken ct)
     {
         if (pagina is < 1 || limite is < 1 or > 100)
             throw AppException.Validation("invalid_paging", "pagina debe ser >= 1 y limite estar entre 1 y 100.");
         var page = await service.ListAsync(http.GetLoopaContext(), pagina ?? 1, limite ?? 50, activo, ct);
-        var includeCost = CanEditCatalog(http, auth);
-        return TypedResults.Ok(new ProductosResponse(page.Items.Select(p => ProductoResponse.From(p, includeCost)).ToList(),
+        return TypedResults.Ok(new ProductosResponse(page.Items.Select(ProductoResponse.From).ToList(),
             page.Page, page.HasNext, page.TotalPages));
     }
 
     private static async Task<IResult> Create(ProductoRequest body, HttpContext http, LoopaProductService service, CancellationToken ct)
     {
         var product = await service.CreateAsync(http.GetLoopaContext(), body.ToDraft(), ct);
-        return TypedResults.Created((string?)null, ProductoResponse.From(product, includeCost: true));
+        return TypedResults.Created((string?)null, ProductoResponse.From(product));
     }
 
     private static async Task<IResult> Update(string id, ProductoRequest body, HttpContext http, LoopaProductService service, CancellationToken ct) =>
-        TypedResults.Ok(ProductoResponse.From(await service.UpdateAsync(http.GetLoopaContext(), id, body.ToDraft(), ct), includeCost: true));
+        TypedResults.Ok(ProductoResponse.From(await service.UpdateAsync(http.GetLoopaContext(), id, body.ToDraft(), ct)));
 
     private static async Task<IResult> GetPublicProfile(string slug, LoopaPublicProfileService service, CancellationToken ct) =>
         TypedResults.Ok(PerfilPublicoResponse.From(await service.GetAsync(slug, ct)));
-
-    private static bool CanEditCatalog(HttpContext http, IOptionsMonitor<AuthOptions> auth) =>
-        http.User.GetScopes(auth.CurrentValue.Claims.Scope).Contains(Scopes.ProductosWrite);
 }

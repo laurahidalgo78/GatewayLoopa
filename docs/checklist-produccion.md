@@ -14,19 +14,21 @@ Marque cada punto con evidencia (enlace a ticket, captura o reporte). Un punto s
 ## SuiteCRM
 - [ ] `Loopa__SuiteCrm__BaseUrl` https (con nombre DNS interno si está en la red privada, y `AllowedPrivateNetworks` acotado al CIDR exacto).
 - [ ] Clientes OAuth2 productivos: client_credentials (cuenta de servicio) y password (usuarios), con secretos en el gestor de secretos.
-- [ ] La cuenta de servicio tiene **solo** los permisos que necesita (lectura de ventas por cargo y escritura de pagos en la confirmación).
+- [ ] La cuenta de servicio tiene **solo** los permisos que necesita: leer ventas por cargo, escribir pagos y marcar ventas pagadas (confirmación de pagos); leer y editar `LP_FacturacionElectronica` y marcar ventas facturadas (avisos de facturación).
 - [ ] Prueba de humo completa de [la guía de SuiteCRM](guia-conectar-suitecrm.md), con los supuestos de cada sección confirmados.
-- [ ] Perfiles ACL de SuiteCRM alineados con `Loopa:Access:Roles` y aprobados por negocio.
+- [ ] Roles y grupos de seguridad de SuiteCRM configurados para que cada usuario **solo vea su comercio** (`Accounts` y sus registros) y solo haga lo que su rol permite; aprobados por negocio.
 
 ## Pasarela y facturación
 - [ ] Adaptador real de Openpay con su contrato: esquema de firma del webhook, `AllowedCidrs` con sus rangos y secreto productivo.
 - [ ] Adaptador real del proveedor DIAN, idempotente por número; resolución y rango vigentes en la parametrización de cada comercio.
+- [ ] Avisos del proveedor DIAN (`POST /api/v1/webhooks/facturacion`): esquema de firma y formato reales en el adaptador, `Loopa:Invoicing:Webhooks:AllowedCidrs` con sus rangos y secreto productivo `invoicing/webhook-secret`.
 - [ ] Pruebas en el sandbox de cada proveedor: cobro pagado, expirado, webhook inválido o repetido; factura aceptada, rechazada y reintentada sin duplicar número.
 
 ## Datos
 - [ ] Claves `crypto/field-key-v1` y `crypto/fingerprint-key` generadas en KMS/Vault, **distintas** de las de sandbox, con respaldo seguro (perderlas = cerrar todas las sesiones).
-- [ ] SQL Server: scripts `001` a `005` aplicados; la app usa el rol `agp_app` (sin DDL); identidad administrada o integrada.
-- [ ] TDE / cifrado en reposo y backups cifrados con restauración probada (la tabla `loopa_invoices` es crítica: sin ella se repetirían números DIAN).
+- [ ] Redis dedicado al gateway, sin modo clúster, accesible solo desde el gateway, con TLS y usuario ACL con contraseña; cadena en `redis/connection-string`.
+- [ ] Redis con persistencia AOF (`appendonly yes`, `appendfsync always`) y `maxmemory-policy noeviction`, memoria suficiente y alerta de uso de memoria.
+- [ ] Backups cifrados de Redis (AOF/RDB) con restauración probada: las claves `agp:invoice-seq:*` y `agp:invoice:*` son críticas (sin ellas se repetirían números DIAN).
 
 ## Plataforma y cadena de suministro
 - [ ] Pipeline en verde: build con warnings como errores, tests, NuGet audit, dependency review, CodeQL, gitleaks, Trivy (sin HIGH/CRITICAL), SBOM.
@@ -35,6 +37,7 @@ Marque cada punto con evidencia (enlace a ticket, captura o reporte). Un punto s
 - [ ] Contenedor no root, sistema de archivos de solo lectura, `cap_drop: ALL`, límites de CPU y memoria.
 - [ ] Egress de red restringido a SuiteCRM, Openpay, el proveedor DIAN, Vault y los servicios externos.
 - [ ] Sondas: liveness `/health`, readiness `/ready`.
+- [ ] Ingress/proxy compatible con Server-Sent Events en `/api/v1/eventos`: sin buffering de la respuesta y timeout de lectura mayor que `Loopa:Events:KeepAliveSeconds` (20 s).
 
 ## Observabilidad y respuesta
 - [ ] `Telemetry__OtlpEndpoint` configurado; métricas `agp_*` visibles; reglas de `deploy/alerts.yml` cargadas y enrutadas a guardia.

@@ -97,7 +97,7 @@ public class SecurityTests(LoopaApiFactory f) : IClassFixture<LoopaApiFactory>
         var ready = await f.Anonymous().GetAsync("/ready");
         Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
         var checks = (await ready.JsonAsync()).GetProperty("checks").EnumerateArray().Select(c => c.GetProperty("name").GetString()).ToList();
-        Assert.Equal(["certificates", "database", "suitecrm"], checks.Order(StringComparer.Ordinal));
+        Assert.Equal(["certificates", "redis", "suitecrm"], checks.Order(StringComparer.Ordinal));
     }
 }
 

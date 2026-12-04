@@ -2,8 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using ApiGatewayPay.Core.Ports.External;
 using ApiGatewayPay.Infrastructure.Crypto;
-using ApiGatewayPay.Infrastructure.Persistence;
-using Microsoft.EntityFrameworkCore;
+using ApiGatewayPay.Infrastructure.Redis;
 
 namespace ApiGatewayPay.Infrastructure.Security;
 
@@ -11,73 +10,77 @@ namespace ApiGatewayPay.Infrastructure.Security;
 public sealed record SessionGrant(string Subject, string TenantId, string Scopes, string Amr, string Acr, DateTime AuthTime);
 
 /// <summary>
-/// Refresh tokens opacos con rotación en cada uso y detección de reutilización: presentar un token ya
-/// usado revoca toda la familia (indicio de robo, RFC 9700 §4.14). Solo se guarda su SHA-256.
+/// Refresh tokens opacos en Redis con rotación en cada uso y detección de reutilización: presentar un token ya usado revoca
+/// toda la familia (indicio de robo, RFC 9700 §4.14). Solo se guarda su SHA-256. La familia es la sesión: su clave existe
+/// mientras la sesión esté vigente, y borrarla invalida todos sus tokens. Cada token se conserva hasta el fin de la familia
+/// para poder detectar su reutilización aunque ya haya vencido.
 /// </summary>
-public sealed class RefreshTokenService(AppDbContext db, IAlertNotifier alerts, TimeProvider time)
+public sealed class RefreshTokenService(IRedisStore redis, IAlertNotifier alerts, TimeProvider time)
 {
-    public async Task<string> IssueAsync(SessionGrant grant, TimeSpan lifetime, TimeSpan familyLifetime, CancellationToken ct, Guid? familyId = null, DateTime? familyExpiresAt = null)
-    {
-        var token = Base64Url.Encode(RandomNumberGenerator.GetBytes(32));
-        var now = time.GetUtcNow().UtcDateTime;
-        var familyEnd = familyExpiresAt ?? now + familyLifetime;
-        db.RefreshTokens.Add(new RefreshTokenEntity
-        {
-            Id = Guid.CreateVersion7(), TokenHash = Hash(token), FamilyId = familyId ?? Guid.NewGuid(),
-            Subject = grant.Subject, TenantId = grant.TenantId, Scopes = grant.Scopes, Amr = grant.Amr, Acr = grant.Acr,
-            AuthTime = grant.AuthTime, CreatedAt = now,
-            ExpiresAt = now + lifetime < familyEnd ? now + lifetime : familyEnd, FamilyExpiresAt = familyEnd,
-        });
-        await db.SaveChangesAsync(ct);
-        return token;
-    }
+    /// <summary>Primer refresh token de una sesión: abre la familia, que vence con la sesión.</summary>
+    public Task<string> IssueAsync(SessionGrant grant, TimeSpan lifetime, Guid familyId, DateTime familyExpiresAt, CancellationToken ct) =>
+        WriteAsync(grant, lifetime, familyId, familyExpiresAt, openFamily: true);
 
     /// <returns>FamilyId identifica la sesión: se mantiene en todas las rotaciones.</returns>
     public async Task<(SessionGrant Grant, string NewToken, Guid FamilyId)?> RotateAsync(string token, TimeSpan lifetime, CancellationToken ct)
     {
-        var now = time.GetUtcNow().UtcDateTime;
-        var hash = Hash(token);
-        var entity = await db.RefreshTokens.FirstOrDefaultAsync(t => t.TokenHash == hash, ct);
-        if (entity is null || entity.RevokedAt is not null || entity.ExpiresAt <= now) return null;
+        var key = RedisKeys.RefreshToken(Hash(token));
+        if (await redis.GetHashAsync(key) is not { } t || RedisFormat.ParseDate(t["expiresAt"]) <= time.GetUtcNow().UtcDateTime) return null;
+        var familyId = Guid.ParseExact(t["family"], "N");
+        var family = RedisKeys.RefreshFamily(familyId);
+        if (!await redis.ExistsAsync(family)) return null; // sesión cerrada o revocada
 
-        if (entity.UsedAt is not null)
+        if (t.ContainsKey("usedAt"))
         {
-            await RevokeFamilyAsync(entity.FamilyId, ct);
+            await RevokeFamilyAsync(familyId);
             await alerts.NotifyAsync(new Alert(AlertSeverity.High, "refresh_token_reuse", "Reutilización de refresh token: familia revocada.",
-                new Dictionary<string, string> { ["subject"] = entity.Subject }), ct);
+                new Dictionary<string, string> { ["subject"] = t["subject"] }), ct);
             return null;
         }
 
         // Marcado condicional: si dos peticiones concurrentes usan el mismo token, solo una gana.
-        var claimed = await db.RefreshTokens.Where(t => t.Id == entity.Id && t.UsedAt == null)
-            .ExecuteUpdateAsync(s => s.SetProperty(t => t.UsedAt, now), ct);
-        if (claimed != 1)
+        var claimed = await redis.CommitAsync(new RedisTransaction()
+            .WhenHashFieldMissing(key, "usedAt")
+            .WhenExists(family)
+            .SetHash(key, ("usedAt", RedisFormat.Date(time.GetUtcNow().UtcDateTime))));
+        if (!claimed)
         {
-            await RevokeFamilyAsync(entity.FamilyId, ct);
+            await RevokeFamilyAsync(familyId);
             return null;
         }
 
-        var grant = new SessionGrant(entity.Subject, entity.TenantId, entity.Scopes, entity.Amr, entity.Acr, entity.AuthTime);
-        var newToken = await IssueAsync(grant, lifetime, TimeSpan.Zero, ct, entity.FamilyId, entity.FamilyExpiresAt);
-        return (grant, newToken, entity.FamilyId);
+        var grant = new SessionGrant(t["subject"], t["tenant"], t["scopes"], t["amr"], t["acr"], RedisFormat.ParseDate(t["authTime"]));
+        var newToken = await WriteAsync(grant, lifetime, familyId, RedisFormat.ParseDate(t["familyExpiresAt"]), openFamily: false);
+        return (grant, newToken, familyId);
     }
 
     /// <returns>La familia revocada, o null si el token no existe.</returns>
     public async Task<Guid?> RevokeAsync(string token, CancellationToken ct)
     {
-        var hash = Hash(token);
-        var entity = await db.RefreshTokens.AsNoTracking().FirstOrDefaultAsync(t => t.TokenHash == hash, ct);
-        if (entity is null) return null;
-        await RevokeFamilyAsync(entity.FamilyId, ct);
-        return entity.FamilyId;
+        if (await redis.GetHashAsync(RedisKeys.RefreshToken(Hash(token))) is not { } t) return null;
+        var familyId = Guid.ParseExact(t["family"], "N");
+        await RevokeFamilyAsync(familyId);
+        return familyId;
     }
 
-    private Task<int> RevokeFamilyAsync(Guid familyId, CancellationToken ct)
+    /// <param name="openFamily">Solo al iniciar sesión: una rotación nunca debe revivir una familia revocada.</param>
+    private async Task<string> WriteAsync(SessionGrant grant, TimeSpan lifetime, Guid familyId, DateTime familyExpiresAt, bool openFamily)
     {
+        var token = Base64Url.Encode(RandomNumberGenerator.GetBytes(32));
         var now = time.GetUtcNow().UtcDateTime;
-        return db.RefreshTokens.Where(t => t.FamilyId == familyId && t.RevokedAt == null)
-            .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, now), ct);
+        var expiresAt = now + lifetime < familyExpiresAt ? now + lifetime : familyExpiresAt;
+        var key = RedisKeys.RefreshToken(Hash(token));
+        var transaction = new RedisTransaction()
+            .SetHash(key, ("family", familyId.ToString("N")), ("subject", grant.Subject), ("tenant", grant.TenantId), ("scopes", grant.Scopes),
+                ("amr", grant.Amr), ("acr", grant.Acr), ("authTime", RedisFormat.Date(grant.AuthTime)), ("expiresAt", RedisFormat.Date(expiresAt)),
+                ("familyExpiresAt", RedisFormat.Date(familyExpiresAt)))
+            .Expire(key, familyExpiresAt - now);
+        if (openFamily) transaction.SetString(RedisKeys.RefreshFamily(familyId), "1", familyExpiresAt - now);
+        await redis.CommitAsync(transaction);
+        return token;
     }
+
+    private Task<bool> RevokeFamilyAsync(Guid familyId) => redis.CommitAsync(new RedisTransaction().Delete(RedisKeys.RefreshFamily(familyId)));
 
     private static string Hash(string token) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 }

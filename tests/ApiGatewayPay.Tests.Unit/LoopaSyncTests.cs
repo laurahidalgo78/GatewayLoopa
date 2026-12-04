@@ -8,7 +8,7 @@ namespace ApiGatewayPay.Tests.Unit;
 
 public class LoopaOfflineSyncServiceTests
 {
-    private static readonly LoopaContext Context = new(Guid.NewGuid(), "u-cajero", "acc-1", "sg-1", "cajero");
+    private static readonly LoopaContext Context = new(Guid.NewGuid(), "u-cajero", "acc-1");
     private static readonly DateTime SoldAt = new(2026, 12, 1, 14, 0, 0, DateTimeKind.Utc);
     private const string Uuid = "3f1c2b4a-5d6e-4f70-8a9b-0c1d2e3f4a5b";
 

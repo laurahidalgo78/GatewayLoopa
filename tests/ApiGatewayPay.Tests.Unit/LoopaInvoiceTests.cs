@@ -1,11 +1,13 @@
 using ApiGatewayPay.Core.Common;
 using ApiGatewayPay.Core.Domain.Loopa;
 using ApiGatewayPay.Core.Ports.Loopa;
+using ApiGatewayPay.Core.Ports.Persistence;
 using ApiGatewayPay.Core.UseCases.Loopa;
+using ApiGatewayPay.Core.Ports.Webhooks;
 using ApiGatewayPay.Infrastructure.Invoicing;
-using ApiGatewayPay.Infrastructure.Persistence;
-using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
+using ApiGatewayPay.Infrastructure.Redis;
+using ApiGatewayPay.Infrastructure.SuiteCrm;
+using ApiGatewayPay.Infrastructure.Webhooks;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ApiGatewayPay.Tests.Unit;
@@ -29,7 +31,7 @@ public class NitTests
 
 public class LoopaInvoiceServiceTests
 {
-    private static readonly LoopaContext Context = new(Guid.NewGuid(), "u-cajero", "acc-1", "sg-1", "cajero");
+    private static readonly LoopaContext Context = new(Guid.NewGuid(), "u-cajero", "acc-1");
     private static readonly InvoiceCustomer Customer = new(IdentificationType.Nit, "800197268", "4", "Cliente SAS", "c@cliente.co", TaxRegime.VatResponsible, null);
 
     private readonly FakeTime _time = new(new DateTimeOffset(2026, 12, 1, 15, 0, 0, TimeSpan.Zero));
@@ -37,6 +39,8 @@ public class LoopaInvoiceServiceTests
     private readonly InvoiceBackend _invoices = new();
     private readonly InvoiceProvider _provider = new();
     private readonly MemoryInvoiceStore _store = new();
+    private readonly RecordingEvents _events = new();
+    private readonly RecordingAlerts _alerts = new();
     private InvoicingSettings _invoicing = new(true, "proveedor", "FE", "18760000099", 1, 5000, new DateOnly(2027, 12, 31));
 
     [Fact]
@@ -114,6 +118,62 @@ public class LoopaInvoiceServiceTests
         Assert.Equal(0, _provider.Submissions);
     }
 
+    [Fact]
+    public async Task A_pending_invoice_is_completed_when_the_provider_reports_the_acceptance()
+    {
+        _provider.Pending = true;
+        Assert.Equal(InvoiceStatus.Processing, (await Issue()).Invoice.Status);
+        _provider.Later = InvoiceProvider.Accepted;
+
+        Assert.Equal("invoice_accepted", await Confirm());
+        Assert.Equal("record:Accepted", _invoices.Calls[^1]);
+        Assert.Equal(new[] { "invoiced" }, _sales.Calls);
+        Assert.Equal(InvoiceReservationStatus.Accepted, _store.Status("venta-1"));
+        var notice = Assert.Single(_events.Published);
+        Assert.Equal((LoopaEventTypes.InvoiceUpdated, "acc-1"), (notice.Type, notice.CommerceId));
+        Assert.Equal(("venta-1", "factura-1", "FE-1", "aceptada"), (notice.Data["ventaId"], notice.Data["facturaId"], notice.Data["numero"], notice.Data["estado"]));
+
+        Assert.Equal("already_accepted", await Confirm()); // aviso repetido: no se aplica dos veces
+        Assert.Single(_events.Published);
+    }
+
+    [Fact]
+    public async Task A_rejection_reported_by_the_provider_leaves_the_number_for_a_retry()
+    {
+        _provider.Pending = true;
+        await Issue();
+        _provider.Later = new InvoiceSubmission(InvoiceStatus.Rejected, null, null, null, "tx", ["FAK24: NIT del adquiriente inválido"], "{}");
+
+        Assert.Equal("invoice_rejected", await Confirm());
+        Assert.Equal(InvoiceReservationStatus.Rejected, _store.Status("venta-1"));
+        Assert.Equal(("rechazada", "FAK24: NIT del adquiriente inválido"), (Assert.Single(_events.Published).Data["estado"], _events.Published[0].Data["mensajes"]));
+        Assert.Empty(_sales.Calls);
+    }
+
+    [Fact]
+    public async Task The_notification_alone_never_changes_an_invoice()
+    {
+        _provider.Pending = true;
+        await Issue();
+        _provider.Later = new InvoiceSubmission(InvoiceStatus.Processing, null, null, null, "tx", [], "{}"); // la DIAN aún no responde
+
+        Assert.Equal("still_processing", await Confirm());
+        Assert.Equal("record:Processing", _invoices.Calls[^1]);
+        Assert.Empty(_events.Published);
+        Assert.Equal(InvoiceReservationStatus.Processing, _store.Status("venta-1"));
+    }
+
+    [Fact]
+    public async Task A_notification_without_an_invoice_raises_an_alert()
+    {
+        _invoices.Reference = null;
+        Assert.Equal("no_matching_invoice", await Confirm());
+        Assert.Equal("loopa_invoice_without_record", Assert.Single(_alerts.Sent).Code);
+    }
+
+    private Task<string> Confirm() =>
+        new LoopaInvoiceConfirmationService(_invoices, _sales, _provider, _store, _alerts, _events, _time).ProcessAsync("tx", default);
+
     private Task<InvoiceResult> Issue() => new LoopaInvoiceService(new InvoicingCommerce(() => _invoicing), _sales, _invoices, _provider, _store, _time,
         NullLogger<LoopaInvoiceService>.Instance).IssueAsync(Context, "venta-1", Customer, default);
 
@@ -162,6 +222,9 @@ public class LoopaInvoiceServiceTests
     {
         private readonly Dictionary<string, InvoiceRecord> _records = [];
         public List<string> Calls { get; } = [];
+        public InvoiceReference? Reference { get; set; } = new("factura-1", "acc-1", "venta-1", "FE-1");
+
+        public Task<InvoiceReference?> FindByProviderTransactionAsync(string transactionId, CancellationToken ct) => Task.FromResult(Reference);
 
         public Task<string> UpsertCustomerAsync(LoopaContext context, InvoiceCustomer customer, CancellationToken ct)
         {
@@ -196,9 +259,15 @@ public class LoopaInvoiceServiceTests
 
     private sealed class InvoiceProvider : ILoopaInvoicingProvider
     {
+        public static readonly InvoiceSubmission Accepted = new(InvoiceStatus.Accepted, "cufe", "https://x/1.xml", "https://x/1.pdf", "tx", [], "{}");
+
         public bool Available { get; set; } = true;
         public bool Reject { get; set; }
         public bool Fail { get; set; }
+        /// <summary>Queda en Procesando: el resultado llega después por el aviso del proveedor.</summary>
+        public bool Pending { get; set; }
+        /// <summary>Lo que responde la consulta posterior al aviso.</summary>
+        public InvoiceSubmission? Later { get; set; }
         public int Submissions { get; private set; }
         public bool IsAvailable => Available;
 
@@ -206,10 +275,13 @@ public class LoopaInvoiceServiceTests
         {
             Submissions++;
             if (Fail) throw new BackendUnavailableException("proveedor caído");
-            return Task.FromResult(Reject
-                ? new InvoiceSubmission(InvoiceStatus.Rejected, null, null, null, null, ["FAD06: rechazo"], "{}")
-                : new InvoiceSubmission(InvoiceStatus.Accepted, "cufe", "https://x/1.xml", "https://x/1.pdf", "tx", [], "{}"));
+            if (Pending) return Task.FromResult(new InvoiceSubmission(InvoiceStatus.Processing, null, null, null, "tx", [], "{}"));
+            return Task.FromResult(Reject ? new InvoiceSubmission(InvoiceStatus.Rejected, null, null, null, null, ["FAD06: rechazo"], "{}") : Accepted);
         }
+
+        public Task<InvoiceSubmission?> GetSubmissionAsync(string commerceId, string transactionId, CancellationToken ct) => Task.FromResult(Later);
+
+        public Task<InvoiceNotification> VerifyAndParseWebhookAsync(WebhookEnvelope envelope, CancellationToken ct) => throw new NotSupportedException();
     }
 
     private sealed class MemoryInvoiceStore : ILoopaInvoiceStore
@@ -256,8 +328,8 @@ public class SimulatedInvoicingProviderTests
     [Fact]
     public async Task The_cufe_is_a_sha384_that_does_not_change_when_the_same_number_is_retried()
     {
-        var first = await new SimulatedInvoicingProvider().SubmitAsync(null!, Invoice, default);
-        var retry = await new SimulatedInvoicingProvider().SubmitAsync(null!, Invoice with { IssuedAt = DateTime.UtcNow.AddMinutes(5) }, default);
+        var first = await Simulator().SubmitAsync(null!, Invoice, default);
+        var retry = await Simulator().SubmitAsync(null!, Invoice with { IssuedAt = DateTime.UtcNow.AddMinutes(5) }, default);
         Assert.Equal(InvoiceStatus.Accepted, first.Status);
         Assert.Matches("^[0-9a-f]{96}$", first.Cufe);
         Assert.Equal(first.Cufe, retry.Cufe);
@@ -266,55 +338,77 @@ public class SimulatedInvoicingProviderTests
 
     [Fact]
     public async Task A_customer_marked_rechazo_simulates_a_dian_rejection() =>
-        Assert.Equal(InvoiceStatus.Rejected, (await new SimulatedInvoicingProvider().SubmitAsync(null!,
+        Assert.Equal(InvoiceStatus.Rejected, (await Simulator().SubmitAsync(null!,
             Invoice with { Customer = Invoice.Customer with { Name = "RECHAZO SAS" } }, default)).Status);
-}
-
-public sealed class EfLoopaInvoiceStoreTests : IDisposable
-{
-    private static readonly InvoiceResolution Resolution = new("FE", "18760000099", 10, 11, new DateOnly(2027, 12, 31));
-    private readonly SqliteConnection _connection = new("Data Source=:memory:");
-    private readonly AppDbContext _db;
-
-    public EfLoopaInvoiceStoreTests()
-    {
-        _connection.Open();
-        _db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
-        _db.Database.EnsureCreated();
-    }
 
     [Fact]
-    public async Task Numbers_are_consecutive_within_the_range_one_per_sale()
+    public async Task A_customer_marked_pendiente_gets_the_result_later_from_the_provider()
     {
-        var store = new EfLoopaInvoiceStore(_db, TimeProvider.System);
-        var first = await store.ReserveAsync("acc-1", "venta-a", Resolution, default);
-        var second = await store.ReserveAsync("acc-1", "venta-b", Resolution, default);
-        var again = await store.ReserveAsync("acc-1", "venta-a", Resolution, default);
-        var exhausted = await store.ReserveAsync("acc-1", "venta-c", Resolution, default);
-        var otherCommerce = await store.ReserveAsync("acc-2", "venta-x", Resolution, default);
+        var simulator = Simulator();
+        var pending = await simulator.SubmitAsync(null!, Invoice with { Customer = Invoice.Customer with { Name = "Cliente PENDIENTE" } }, default);
+
+        Assert.Equal(InvoiceStatus.Processing, pending.Status);
+        Assert.Equal(InvoiceStatus.Accepted, (await simulator.GetSubmissionAsync("acc-1", pending.ProviderTransactionId!, default))!.Status);
+        Assert.Null(await simulator.GetSubmissionAsync("acc-1", "sim-fe-desconocida", default));
+    }
+
+    private static SimulatedInvoicingProvider Simulator() => new(
+        new WebhookVerifier(new DictionarySecrets([]), TimeProvider.System), new StaticMonitor<LoopaOptions>(new LoopaOptions()));
+}
+
+public sealed class RedisLoopaInvoiceStoreTests
+{
+    private static readonly InvoiceResolution Resolution = new("FE", "18760000099", 10, 11, new DateOnly(2027, 12, 31));
+
+    [Theory, MemberData(nameof(RedisBackends.All), MemberType = typeof(RedisBackends))]
+    public async Task Numbers_are_consecutive_within_the_range_one_per_sale(string backend)
+    {
+        var store = new RedisLoopaInvoiceStore(RedisBackends.Create(backend), TimeProvider.System);
+        var (commerce, otherCommerce) = (RedisBackends.NewId("acc"), RedisBackends.NewId("acc"));
+        var first = await store.ReserveAsync(commerce, "venta-a", Resolution, default);
+        var second = await store.ReserveAsync(commerce, "venta-b", Resolution, default);
+        var again = await store.ReserveAsync(commerce, "venta-a", Resolution, default);
+        var exhausted = await store.ReserveAsync(commerce, "venta-c", Resolution, default);
+        var fromOtherCommerce = await store.ReserveAsync(otherCommerce, "venta-x", Resolution, default);
 
         Assert.Equal((10L, false), (first!.Number, first.Existing));
         Assert.Equal(11L, second!.Number);
         Assert.Equal((10L, true), (again!.Number, again.Existing));
-        Assert.Null(exhausted);                 // rango 10-11 agotado
-        Assert.Equal(10L, otherCommerce!.Number); // la numeración es por comercio
+        Assert.Null(exhausted);                     // rango 10-11 agotado
+        Assert.Equal(10L, fromOtherCommerce!.Number); // la numeración es por comercio
     }
 
-    [Fact]
-    public async Task Only_one_request_can_resume_a_reservation()
+    [Theory, MemberData(nameof(RedisBackends.All), MemberType = typeof(RedisBackends))]
+    public async Task Concurrent_reservations_never_repeat_or_skip_a_number(string backend)
     {
-        var store = new EfLoopaInvoiceStore(_db, TimeProvider.System);
-        var reservation = (await store.ReserveAsync("acc-1", "venta-a", Resolution, default))!;
-        await store.SetStatusAsync("acc-1", "venta-a", InvoiceReservationStatus.Rejected, default);
+        var store = new RedisLoopaInvoiceStore(RedisBackends.Create(backend), TimeProvider.System);
+        var commerce = RedisBackends.NewId("acc");
+        var wide = Resolution with { RangeStart = 1, RangeEnd = 1000 };
+
+        // 10 ventas distintas y cada una pedida 3 veces a la vez.
+        var reservations = await Task.WhenAll(Enumerable.Range(0, 30).Select(i => Task.Run(async () =>
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                try { return (Sale: i % 10, Reservation: (await store.ReserveAsync(commerce, $"venta-{i % 10}", wide, default))!); }
+                catch (ConcurrencyConflictException) when (attempt < 20) { }
+            }
+        })));
+
+        var numberBySale = reservations.GroupBy(r => r.Sale).ToDictionary(g => g.Key, g => g.Select(r => r.Reservation.Number).Distinct().Single());
+        Assert.Equal(Enumerable.Range(1, 10).Select(n => (long)n), numberBySale.Values.Order()); // sin repetidos ni huecos
+    }
+
+    [Theory, MemberData(nameof(RedisBackends.All), MemberType = typeof(RedisBackends))]
+    public async Task Only_one_request_can_resume_a_reservation(string backend)
+    {
+        var store = new RedisLoopaInvoiceStore(RedisBackends.Create(backend), TimeProvider.System);
+        var commerce = RedisBackends.NewId("acc");
+        var reservation = (await store.ReserveAsync(commerce, "venta-a", Resolution, default))!;
+        await store.SetStatusAsync(commerce, "venta-a", InvoiceReservationStatus.Rejected, default);
         var rejected = reservation with { Status = InvoiceReservationStatus.Rejected };
 
-        Assert.True(await store.TryResumeAsync("acc-1", "venta-a", rejected, default));
-        Assert.False(await store.TryResumeAsync("acc-1", "venta-a", rejected, default)); // ya la retomó otra petición
-    }
-
-    public void Dispose()
-    {
-        _db.Dispose();
-        _connection.Dispose();
+        Assert.True(await store.TryResumeAsync(commerce, "venta-a", rejected, default));
+        Assert.False(await store.TryResumeAsync(commerce, "venta-a", rejected, default)); // ya la retomó otra petición
     }
 }

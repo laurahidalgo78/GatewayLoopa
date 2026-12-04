@@ -6,20 +6,20 @@ using ApiGatewayPay.Core.Ports.Persistence;
 using ApiGatewayPay.Core.Ports.Security;
 using ApiGatewayPay.Core.UseCases.Loopa;
 using ApiGatewayPay.Infrastructure.Crypto;
+using ApiGatewayPay.Infrastructure.Events;
 using ApiGatewayPay.Infrastructure.External;
 using ApiGatewayPay.Infrastructure.Http;
 using ApiGatewayPay.Infrastructure.Invoicing;
 using ApiGatewayPay.Infrastructure.Messaging;
 using ApiGatewayPay.Infrastructure.Openpay;
-using ApiGatewayPay.Infrastructure.Persistence;
 using ApiGatewayPay.Infrastructure.Platform;
+using ApiGatewayPay.Infrastructure.Redis;
 using ApiGatewayPay.Infrastructure.Secrets;
 using ApiGatewayPay.Infrastructure.Security;
 using ApiGatewayPay.Infrastructure.SuiteCrm;
 using ApiGatewayPay.Infrastructure.SuiteCrm.Auth;
 using ApiGatewayPay.Infrastructure.Tls;
 using ApiGatewayPay.Infrastructure.Webhooks;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -30,7 +30,7 @@ public static class InfrastructureServiceCollectionExtensions
 {
     /// <summary>
     /// Composición de adaptadores. El backend es SuiteCRM; las demás implementaciones las decide SOLO la configuración
-    /// (Loopa:Payments:Adapter, Loopa:Invoicing:Adapter, Secrets:Provider, Persistence:Provider, ExternalServices:*).
+    /// (Loopa:Payments:Adapter, Loopa:Invoicing:Adapter, Secrets:Provider, Redis:Provider, ExternalServices:*).
     /// </summary>
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration config)
     {
@@ -39,17 +39,18 @@ public static class InfrastructureServiceCollectionExtensions
         services.Configure<SecretsOptions>(config.GetSection(SecretsOptions.Section));
         services.Configure<CryptoOptions>(config.GetSection(CryptoOptions.Section));
         services.Configure<QueueOptions>(config.GetSection(QueueOptions.Section));
+        services.Configure<RedisOptions>(config.GetSection(RedisOptions.Section));
         services.Configure<LoopaOptions>(config.GetSection(LoopaOptions.Section));
-        services.Configure<LoopaAccessOptions>(config.GetSection(LoopaAccessOptions.Section));
         services.Configure<LoopaSaleOptions>(config.GetSection(LoopaSaleOptions.Section));
         services.Configure<LoopaSyncOptions>(config.GetSection(LoopaSyncOptions.Section));
+        services.Configure<LoopaEventOptions>(config.GetSection(LoopaEventOptions.Section));
         services.AddMemoryCache();
 
         AddSecrets(services, config);
         services.AddSingleton<CertificateStore>();
         services.AddSingleton<IFieldProtector, AesGcmFieldProtector>();
 
-        AddPersistence(services, config);
+        AddRedis(services, config);
         AddLoopa(services, config);
 
         services.AddExternalServices(config, typeof(InfrastructureServiceCollectionExtensions).Assembly);
@@ -58,12 +59,11 @@ public static class InfrastructureServiceCollectionExtensions
         if (config.GetValue("Workers:Enabled", true))
         {
             services.AddHostedService<JobWorker>();
-            services.AddHostedService<HousekeepingWorker>();
             services.AddHostedService<CertificateMonitor>();
         }
 
         services.AddHealthChecks()
-            .AddCheck<DatabaseHealthCheck>("database", tags: ["ready"])
+            .AddCheck<RedisHealthCheck>("redis", tags: ["ready"])
             .AddCheck<CertificateHealthCheck>("certificates", tags: ["ready"]);
         return services;
     }
@@ -90,26 +90,22 @@ public static class InfrastructureServiceCollectionExtensions
         });
     }
 
-    private static void AddPersistence(IServiceCollection services, IConfiguration config)
+    /// <summary>Estado técnico del gateway en Redis (documento técnico §3.1); InMemory solo en desarrollo y pruebas.</summary>
+    private static void AddRedis(IServiceCollection services, IConfiguration config)
     {
-        var provider = config["Persistence:Provider"] ?? "Sqlite";
-        services.AddDbContext<AppDbContext>((sp, o) =>
+        var options = config.GetSection(RedisOptions.Section).Get<RedisOptions>() ?? new();
+        _ = options.Provider switch
         {
-            var secretName = config["Persistence:ConnectionStringSecretName"];
-            var cs = !string.IsNullOrEmpty(secretName)
-                ? sp.GetRequiredService<ISecretProvider>().GetAsync(secretName, CancellationToken.None).AsTask().GetAwaiter().GetResult()
-                : config["Persistence:ConnectionString"] ?? "Data Source=apigatewaypay.db";
-            // Sin reintentos automáticos de SaveChanges: un reintento tras un commit con resultado incierto podría duplicar escrituras.
-            _ = provider switch
-            {
-                "Sqlite" => o.UseSqlite(cs),
-                "SqlServer" => o.UseSqlServer(cs),
-                _ => throw new InvalidOperationException($"Persistence:Provider desconocido: {provider}"),
-            };
-        });
-        services.AddScoped<IUnitOfWork, EfUnitOfWork>();
-        services.AddScoped<IWebhookInbox, EfWebhookInbox>();
-        services.AddScoped<IJobQueue, OutboxJobQueue>();
+            "Redis" => services
+                .AddSingleton(sp => RedisServerStore.Connect(options, sp.GetRequiredService<ISecretProvider>()))
+                .AddSingleton<IRedisStore, RedisServerStore>(),
+            "InMemory" => services.AddSingleton<IRedisStore, InMemoryRedisStore>(),
+            _ => throw new InvalidOperationException($"Redis:Provider desconocido: {options.Provider}"),
+        };
+        services.AddScoped<RedisUnitOfWork>();
+        services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<RedisUnitOfWork>());
+        services.AddScoped<IWebhookInbox, RedisWebhookInbox>();
+        services.AddScoped<IJobQueue, RedisJobQueue>();
         services.AddScoped<RefreshTokenService>();
     }
 
@@ -126,17 +122,17 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddSingleton<ServiceAccountTokenSource>();
         services.AddSingleton<SuiteCrmClientFactory>();
         services.AddSingleton<ILoopaIdentityGateway, SuiteCrmIdentityGateway>();
-        services.AddScoped<ILoopaSessionStore, EfLoopaSessionStore>();
+        services.AddScoped<ILoopaSessionStore, RedisLoopaSessionStore>();
         services.AddScoped<ILoopaCommerceGateway, SuiteCrmCommerceGateway>();
         services.AddScoped<ILoopaCatalogGateway, SuiteCrmCatalogGateway>();
         services.AddScoped<ILoopaProductGateway, SuiteCrmProductGateway>();
         services.AddSingleton<ILoopaPublicProfileGateway, SuiteCrmPublicProfileGateway>();
         services.AddScoped<ILoopaSalesGateway, SuiteCrmSalesGateway>();
-        services.AddScoped<ILoopaSaleRequestStore, EfLoopaSaleRequestStore>();
+        services.AddScoped<ILoopaSaleRequestStore, RedisLoopaSaleRequestStore>();
         services.AddScoped<ILoopaTreasuryGateway, SuiteCrmTreasuryGateway>();
         services.AddScoped<ILoopaInvoiceGateway, SuiteCrmInvoiceGateway>();
         services.AddScoped<ILoopaCaseGateway, SuiteCrmCaseGateway>();
-        services.AddScoped<ILoopaInvoiceStore, EfLoopaInvoiceStore>();
+        services.AddScoped<ILoopaInvoiceStore, RedisLoopaInvoiceStore>();
         _ = options.Invoicing.Adapter switch
         {
             "None" => services.AddSingleton<ILoopaInvoicingProvider, UnavailableInvoicingProvider>(),
@@ -151,5 +147,7 @@ public static class InfrastructureServiceCollectionExtensions
         };
         services.AddHealthChecks().AddCheck<SuiteCrmHealthCheck>("suitecrm", tags: ["ready"]);
         services.AddSingleton<WebhookVerifier>();
+        services.AddSingleton<LoopaEventHub>();
+        services.AddSingleton<ILoopaEventPublisher>(sp => sp.GetRequiredService<LoopaEventHub>());
     }
 }

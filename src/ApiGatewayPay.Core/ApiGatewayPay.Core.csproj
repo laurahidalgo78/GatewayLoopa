@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Núcleo hexagonal: dominio, puertos y casos de uso. No referencia infraestructura, ASP.NET ni EF Core. -->
+  <!-- Núcleo hexagonal: dominio, puertos y casos de uso. No referencia infraestructura, ASP.NET ni Redis. -->
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Options" />
