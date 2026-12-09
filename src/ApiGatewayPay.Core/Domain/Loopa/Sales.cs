@@ -55,6 +55,27 @@ public sealed record SaleResult(
 public sealed record SaleState(
     string SaleId, string Code, SaleStatus Status, SalePaymentMethod? Method, long? TotalMinor, QrCharge? Qr, DateTime? UpdatedAt);
 
+/// <summary>Venta tal como está registrada en el backend (listado y detalle).</summary>
+/// <param name="Status">null si el backend tiene un estado que el gateway no conoce.</param>
+/// <param name="Origin">Clave de origen_registro_c normalizada (online, offline_contingencia…).</param>
+/// <param name="SoldAt">Fecha de la venta (fecha_venta_c) o, si falta, la de creación del registro.</param>
+public sealed record SaleSummary(
+    string SaleId, string Code, SaleStatus? Status, SalePaymentMethod? Method, SaleTotals Totals, bool Invoiced,
+    string? Origin, DateTime? SoldAt, QrCharge? Qr, DateTime? UpdatedAt);
+
+public sealed record SalePage(IReadOnlyList<SaleSummary> Items, int Page, bool HasNext, int TotalPages);
+
+/// <param name="Code">Texto contenido en el código de la venta (name), sin distinguir mayúsculas.</param>
+public sealed record SaleFilter(SaleStatus? Status, SalePaymentMethod? Method, string? Code)
+{
+    public bool Matches(SaleSummary sale) =>
+        (Status is null || sale.Status == Status) && (Method is null || sale.Method == Method) &&
+        (Code is null || sale.Code.Contains(Code, StringComparison.OrdinalIgnoreCase));
+}
+
+/// <summary>Cambios que admite la edición de una venta; null = sin cambio. Montos, medio de pago y facturada no se editan.</summary>
+public sealed record SaleChanges(string? Code, SaleStatus? Status);
+
 /// <summary>
 /// Cálculo de totales, igual que en el contrato (loopav1.json): los precios no incluyen impuestos y
 /// Total = Subtotal - Descuento + Impuestos + Propina. El descuento reduce la base gravable de cada línea en proporción

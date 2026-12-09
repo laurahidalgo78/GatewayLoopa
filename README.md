@@ -45,7 +45,7 @@ Los usuarios son los de SuiteCRM: inician sesión con su cuenta y el `comercio_i
 | `GET /api/v1/comercio/offline-bundle` (cabecera `X-Device-Key`) | `sync:offline` |
 | `GET /api/v1/productos` · `POST` · `PUT /{id}` | `productos:read` / `productos:write` |
 | `GET /api/public/v1/perfil/{slug}` (micrositio) | público + límite por IP |
-| `POST /api/v1/ventas` (cabecera `Idempotency-Key`) · `GET /api/v1/ventas/{id}/estado` | `ventas:write` / `ventas:read` |
+| `POST /api/v1/ventas` (cabecera `Idempotency-Key`) · `GET /api/v1/ventas` · `GET /api/v1/ventas/{id}` · `GET /api/v1/ventas/{id}/estado` · `PATCH /api/v1/ventas/{id}` · `DELETE /api/v1/ventas/{id}` | `ventas:write` / `ventas:read` |
 | `POST /api/v1/webhooks/openpay` · `POST /api/v1/webhooks/facturacion` | firma + timestamp + nonce + IP |
 | `GET /api/v1/eventos` (avisos en tiempo real, Server-Sent Events) | `ventas:read` |
 | `GET /api/v1/pagos` · `POST` (`Idempotency-Key`) | `pagos:read` / `pagos:write` |

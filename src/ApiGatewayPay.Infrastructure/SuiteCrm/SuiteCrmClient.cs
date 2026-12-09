@@ -32,6 +32,9 @@ public interface ISuiteCrmClient
     Task LinkAsync(LoopaRelationship relationship, string id, string relatedId, CancellationToken ct);
 
     Task<IReadOnlyList<SuiteCrmRecord>> ListRelatedAsync(LoopaRelationship relationship, string id, CancellationToken ct);
+
+    /// <summary>La relación leída al revés: desde un registro del extremo To (una venta) hasta los del extremo From (su comercio).</summary>
+    Task<IReadOnlyList<SuiteCrmRecord>> ListRelatedInverseAsync(LoopaRelationship relationship, string relatedId, CancellationToken ct);
 }
 
 public sealed class SuiteCrmClient(
@@ -49,7 +52,7 @@ public sealed class SuiteCrmClient(
     {
         var type = catalog.Module(module);
         using var response = await SendAsync(HttpMethod.Get, $"module/{type}/{RequireId(id)}", null, ct);
-        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        if (await IsNotFoundAsync(response, id, ct)) return null;
         await EnsureSuccessAsync(response, ct);
         return EnsureId(JsonApi.ReadResource(await ReadJsonAsync(response, ct), type), id);
     }
@@ -86,7 +89,7 @@ public sealed class SuiteCrmClient(
     public async Task<bool> DeleteAsync(LoopaModule module, string id, CancellationToken ct)
     {
         using var response = await SendAsync(HttpMethod.Delete, $"module/{catalog.Module(module)}/{RequireId(id)}", null, ct);
-        if (response.StatusCode == HttpStatusCode.NotFound) return false;
+        if (await IsNotFoundAsync(response, id, ct)) return false;
         await EnsureSuccessAsync(response, ct);
         return true;
     }
@@ -103,8 +106,31 @@ public sealed class SuiteCrmClient(
     {
         var r = catalog.Relationship(relationship);
         using var response = await SendAsync(HttpMethod.Get, $"module/{catalog.Module(r.From)}/{RequireId(id)}/relationships/{r.Name}", null, ct);
+        if (await IsNotFoundAsync(response, id, ct)) return [];
         await EnsureSuccessAsync(response, ct);
-        return JsonApi.ReadPage(await ReadJsonAsync(response, ct), catalog.Module(r.To), 1).Items;
+        return JsonApi.ReadRelated(await ReadJsonAsync(response, ct), catalog.Module(r.To));
+    }
+
+    public async Task<IReadOnlyList<SuiteCrmRecord>> ListRelatedInverseAsync(LoopaRelationship relationship, string relatedId, CancellationToken ct)
+    {
+        // Las relaciones creadas en Studio tienen un enlace con el nombre de la relación en ambos módulos.
+        var r = catalog.Relationship(relationship);
+        using var response = await SendAsync(HttpMethod.Get, $"module/{catalog.Module(r.To)}/{RequireId(relatedId)}/relationships/{r.Name}", null, ct);
+        if (await IsNotFoundAsync(response, relatedId, ct)) return [];
+        await EnsureSuccessAsync(response, ct);
+        return JsonApi.ReadRelated(await ReadJsonAsync(response, ct), catalog.Module(r.From));
+    }
+
+    /// <summary>
+    /// 404, o el 400 con que SuiteCRM V8 responde a un registro que no existe o fue eliminado ("… with id {id} is not found").
+    /// Solo cuenta si el motivo nombra ese id: cualquier otro 400 sigue siendo un rechazo.
+    /// </summary>
+    private static async Task<bool> IsNotFoundAsync(HttpResponseMessage response, string id, CancellationToken ct)
+    {
+        if (response.StatusCode == HttpStatusCode.NotFound) return true;
+        if (response.StatusCode != HttpStatusCode.BadRequest) return false;
+        var reason = await TryReadJsonAsync(response, ct, throwOnInvalid: false) is { } error ? JsonApi.TryReadError(error) : null;
+        return reason is not null && reason.Contains(id, StringComparison.Ordinal) && reason.Contains("not found", StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, byte[]? body, CancellationToken ct)

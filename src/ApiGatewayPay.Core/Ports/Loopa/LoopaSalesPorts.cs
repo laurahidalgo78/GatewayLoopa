@@ -8,8 +8,24 @@ namespace ApiGatewayPay.Core.Ports.Loopa;
 /// </summary>
 public interface ILoopaSalesGateway
 {
-    /// <summary>Venta del comercio registrada con esta clave (uuid_offline_c): para saber si una creación sin respuesta llegó.</summary>
+    /// <summary>
+    /// Venta registrada con esta clave (uuid_offline_c) que es del comercio o que aún no quedó vinculada a ninguno (la creación
+    /// no respondió o el proceso murió antes del vínculo): para saber si una creación sin respuesta llegó.
+    /// </summary>
     Task<string?> FindSaleIdAsync(LoopaContext context, string idempotencyKey, CancellationToken ct);
+
+    /// <summary>Todas las ventas del comercio, sin orden: el caso de uso filtra y pagina.</summary>
+    Task<IReadOnlyList<SaleSummary>> ListAllAsync(LoopaContext context, CancellationToken ct);
+
+    /// <returns>null si no existe o pertenece a otro comercio.</returns>
+    Task<SaleSummary?> GetAsync(LoopaContext context, string saleId, CancellationToken ct);
+
+    /// <summary>Edita una venta ya verificada como del comercio.</summary>
+    Task UpdateAsync(LoopaContext context, string saleId, SaleChanges changes, CancellationToken ct);
+
+    /// <summary>Elimina una venta ya verificada como del comercio.</summary>
+    /// <returns>false si ya no existía.</returns>
+    Task<bool> DeleteAsync(LoopaContext context, string saleId, CancellationToken ct);
 
     /// <summary>Crea el registro de la venta (sin ítems) en el comercio del contexto.</summary>
     Task<string> CreateSaleAsync(LoopaContext context, SaleDraft draft, CancellationToken ct);

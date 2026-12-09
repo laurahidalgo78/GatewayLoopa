@@ -111,15 +111,15 @@ SuiteCRM rechaza (`400 Property … is invalid`) cualquier alta o edición con u
 | Módulo | Campos a confirmar | Estado en la prueba de humo |
 |---|---|---|
 | `AOS_Products` | `account_id_c` · impuesto (`tax`) | `account_id_c` ✅ · impuesto ❌ (decisión: por ahora sin impuesto) |
-| `LP_LP_Ventas` | **`account_id_c`**, `uuid_offline_c`, `qr_expiracion_c`, `comprobante_manual_url_c`, `qr_offline_bloqueado_c`, `fecha_creacion_dispositivo_c` | `account_id_c` ❌ (*Property account_id_c in LP_LP_Ventas module is invalid*) |
-| `LP_LP_VentaItems` | `venta_id_c`, `product_id_c` | Sin probar |
-| `LP_LP_Pagos` | **`account_id_c`**, `venta_id_c` | `account_id_c` ❌ (*Filter field account_id_c in LP_LP_Pagos module is not found*) |
+| `LP_LP_Ventas` | `uuid_offline_c`, `qr_expiracion_c`, `comprobante_manual_url_c`, `qr_offline_bloqueado_c`, `fecha_creacion_dispositivo_c` · relación `accounts_lp_lp_ventas_1` | Sin `account_id_c`, y no se agregará (decisión definitiva del equipo, 2026-12-09): el comercio es el de la relación |
+| `LP_LP_VentaItems` | Solo los del contrato · producto opcional en `Loopa:SuiteCrm:SaleItemProductField` | Sin `venta_id_c` (*Property venta_id_c in LP_LP_VentaItems module is invalid*): el ítem se vincula a la venta por `lp_lp_ventas_lp_lp_ventaitems`. `product_id_c` tampoco está en el contrato: la opción queda vacía |
+| `LP_LP_Pagos` | Solo los del contrato · `account_id_c` solo para `GET`/`POST /api/v1/pagos` | Sin `account_id_c` (*Filter field account_id_c in LP_LP_Pagos module is not found*) ni `venta_id_c` (no está en el contrato): los ingresos de las ventas no los envían y se vinculan a la venta por `lp_lp_ventas_lp_lp_pagos` |
 | `LP_LP_FacturacionElectronica` | `account_id_c`, `venta_id_c`, `contact_id_c` | Sin probar |
 | `Contacts` | `account_id_c`, `tipo_identificacion_c`, `numero_identificacion_c`, `digito_verificacion_c`, `regimen_tributario_c` | Sin probar |
 | `LP_LP_PerfilEmpresa` | `account_id_c` | Sin probar |
 | `Cases` | `account_id` (nativo) | ✅ |
 
-**`account_id_c` es el que más importa:** el gateway filtra **toda** consulta por el comercio del token con ese campo (aislamiento entre comercios, fail-closed), y el documento técnico lo define en `LP_Ventas` ("Comercio que realiza la venta"). Las relaciones `accounts_lp_lp_*_1` que tiene la instancia vinculan los mismos registros, pero la API V8 no permite filtrar por ellas (buscar una venta por su `Idempotency-Key` o por su cargo de Openpay obligaría a recorrer todas las ventas del comercio).
+**`account_id_c` es el que más importa:** el gateway filtra cada consulta por el comercio del token con ese campo (aislamiento entre comercios, fail-closed). **Excepción, ventas:** el equipo decidió que `LP_LP_Ventas` y `LP_LP_Pagos` no lo tengan, así que el comercio de una venta es el de la relación `accounts_lp_lp_ventas_1` (ver §9, *Aislamiento sin `account_id_c`*). La API V8 no permite filtrar por relaciones: listar ventas obliga a leer todas las del comercio, y cada lectura o edición cuesta una llamada más para verificar el vínculo.
 
 ## 6. Inicio de sesión de usuarios
 
@@ -254,7 +254,7 @@ Datos del micrositio `loopa.co/t/{slug}`. La respuesta se arma con:
 - **Horarios:** el documento los menciona (§3.1), pero no define el campo. Quedan pendientes.
 - **CORS:** el dominio del micrositio debe estar en `Cors:AllowedOrigins`.
 
-## 9. Ventas (`POST /api/v1/ventas`, `GET /api/v1/ventas/{id}/estado`)
+## 9. Ventas (`/api/v1/ventas`)
 
 ### Registrar una venta (scope `ventas:write`, cabecera `Idempotency-Key` obligatoria)
 
@@ -295,6 +295,34 @@ Datos del micrositio `loopa.co/t/{slug}`. La respuesta se arma con:
 `GET /api/v1/ventas/{id}/estado` → `pendiente | pagado | fallido | expirado | anulado`, con el QR mientras está pendiente.
 - Un QR vencido sin pago se informa como `expirado`.
 - Una venta de otro comercio responde 404.
+
+### Consultar, editar y eliminar (carpeta 04 de `loopa_postman_collection.json`)
+
+| Método y ruta | Scope | Qué hace |
+|---|---|---|
+| `GET /api/v1/ventas?estado=&tipoPago=&codigo=&pagina=&limite=` | `ventas:read` | Ventas del comercio, las más recientes primero (`fecha_venta_c`). `codigo` busca texto en el `name`; `limite` de 1 a 100 (50 por defecto) |
+| `GET /api/v1/ventas/{id}` | `ventas:read` | Detalle con totales, origen, si está facturada, el QR mientras está pendiente y sus ítems |
+| `PATCH /api/v1/ventas/{id}` | `ventas:write` | `{"codigo": "…", "estado": "pendiente\|pagado\|fallido\|expirado\|anulado"}` (uno o ambos) |
+| `DELETE /api/v1/ventas/{id}` | `ventas:write` | Cualquier venta del comercio: SuiteCRM la marca como eliminada (`204`) |
+
+- **PATCH, reglas (decisión del 2026-12-09):**
+  - Solo se editan el código (`name`) y el estado de pago. Montos, medio de pago y facturada no: un campo desconocido responde `400`.
+  - Una venta QR Bre-B no pasa a `pagado` a mano (`422 qr_payment_not_confirmed`): la confirma la pasarela (webhook + consulta).
+  - Cambiar el estado no crea ni reversa el Ingreso en `LP_Pagos`, ni cancela la orden de cobro.
+- **DELETE:** se permite en cualquier estado, también en ventas pagadas o facturadas (decisión del 2026-12-09). Los ítems, el Ingreso y la factura quedan en SuiteCRM.
+- **Venta eliminada o inexistente:** responde `404 sale_not_found`. SuiteCRM contesta a un registro eliminado con un **400** (*"… with id … is not found"*), no con un 404; el gateway lo trata como "no existe" solo si el motivo nombra el id pedido. Cualquier otro 400 sigue siendo `422 backend_rejected`.
+- **Estados desconocidos:** si SuiteCRM tiene un `estado_pago_c` que el gateway no conoce (por ejemplo, de ventas creadas por otro flujo), el listado y el detalle lo muestran como `"estado": null`.
+
+### Aislamiento sin `account_id_c`
+
+`LP_LP_Ventas` no tiene `account_id_c`; el comercio de una venta es el de la relación `accounts_lp_lp_ventas_1`:
+- **Crear:** la venta se crea sin `account_id_c` y luego se vincula al comercio. Si el vínculo falla, la venta se anula (compensación).
+- **Leer, editar, eliminar, estado y facturar:** antes se lee `GET LP_LP_Ventas/{id}/relationships/accounts_lp_lp_ventas_1`. Si la venta no tiene exactamente un comercio, y es el del token, responde 404 (fail-closed).
+- **Listar:** `GET Accounts/{comercio}/relationships/accounts_lp_lp_ventas_1` y, si la relación solo trae ids, una lectura por venta (4 en paralelo). El filtro, el orden y la paginación los hace el gateway. **Sirve para pruebas; en producción, con miles de ventas, hace falta un listado de ventas por comercio del lado de SuiteCRM** (por ejemplo, un endpoint *custom*), porque `LP_LP_Ventas` no tendrá `account_id_c`.
+- **Idempotencia:** la búsqueda por `uuid_offline_c` acepta la venta del comercio o una aún sin vincular (la creación no respondió o el proceso murió antes del vínculo).
+- **Webhook de Openpay:** la venta se busca por `openpay_charge_id_c` y su comercio se toma del vínculo, con la cuenta de servicio.
+- **Ingreso:** se crea sin `account_id_c` ni `venta_id_c` y se vincula a la venta (`lp_lp_ventas_lp_lp_pagos`). Para no duplicarlo al confirmar un pago QR se busca un Ingreso con esa `referencia_externa_c` (la transacción de la pasarela, única por cobro).
+- **Ítems:** solo con los campos del contrato y vinculados a la venta. El producto vendido se guarda solo si la instancia tiene el campo y se configura `Loopa:SuiteCrm:SaleItemProductField` (por ejemplo `product_id_c`). Sin él, el detalle muestra `productoId: null` y una venta QR que se paga después **no descuenta inventario** (las ventas manuales sí, porque descuentan al registrarse).
 
 ### Cobro QR Bre-B (Openpay)
 
@@ -351,6 +379,7 @@ cola ─▶ venta por openpay_charge_id_c ─▶ CONSULTA a la pasarela (¿pagad
 - **Idempotencia:** el `name` del movimiento (`EGR-`/`TRF-` + huella de la clave) permite que un reintento devuelva el mismo movimiento (`Idempotent-Replayed: true`). Dos peticiones simultáneas con la misma clave pueden, en un margen mínimo, crear dos.
 - **Fechas:** no se admiten fechas futuras. `desde` se filtra en SuiteCRM y `hasta` en el gateway, porque la sintaxis de filtros admite un operador por campo.
 - **Aislamiento:** siempre filtrado por `account_id_c` del comercio. Un movimiento ajeno que devuelva SuiteCRM se descarta.
+- **Sin `account_id_c` en `LP_LP_Pagos`:** la instancia no lo tiene, así que `GET` y `POST /api/v1/pagos` fallan contra ella (`422 backend_rejected`), y los ingresos de las ventas, que ya no lo llevan, no aparecen en este listado. Pendiente: decidir cómo se asocia la tesorería al comercio (por ejemplo, con una relación `accounts_lp_lp_pagos`).
 - **Claves no confirmadas en el contrato:** `Egreso`, `Transferencia_Pasarela`, `Rechazado`.
 
 ## 11. Facturación electrónica (`POST /api/v1/ventas/{id}/facturar-electronica`)

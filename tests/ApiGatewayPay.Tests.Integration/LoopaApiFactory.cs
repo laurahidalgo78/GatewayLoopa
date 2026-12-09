@@ -37,6 +37,7 @@ public class LoopaApiFactory : WebApplicationFactory<Program>
         ["Loopa:SuiteCrm:UserClient:ClientId"] = "pos-test",
         ["Redis:Provider"] = "InMemory",
         ["Loopa:SuiteCrm:ProductTaxField"] = "porcentaje_iva_c", // el SuiteCRM simulado sí lo tiene, aunque el entorno local no
+        ["Loopa:SuiteCrm:SaleItemProductField"] = "product_id_c", // ídem: el simulado lo tiene, la instancia no
     };
 
     protected virtual Dictionary<string, string?> Overrides => new();

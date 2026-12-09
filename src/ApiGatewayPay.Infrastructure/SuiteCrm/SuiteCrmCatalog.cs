@@ -93,13 +93,20 @@ public sealed partial class SuiteCrmCatalog
                 : throw new InvalidOperationException($"Loopa:SuiteCrm:Relationships:{key} tiene un nombre de relación inválido.");
         }
 
-        ProductTaxField = string.IsNullOrWhiteSpace(options.ProductTaxField) ? null
-            : FieldName().IsMatch(options.ProductTaxField) ? options.ProductTaxField
-            : throw new InvalidOperationException("Loopa:SuiteCrm:ProductTaxField tiene un nombre de campo inválido.");
+        ProductTaxField = OptionalField(options.ProductTaxField, nameof(options.ProductTaxField));
+        SaleItemProductField = OptionalField(options.SaleItemProductField, nameof(options.SaleItemProductField));
     }
 
     /// <summary>Campo de impuesto de AOS_Products, o null si la instancia aún no lo tiene (Loopa:SuiteCrm:ProductTaxField vacío).</summary>
     public string? ProductTaxField { get; }
+
+    /// <summary>Campo de LP_VentaItems con el producto, o null si la instancia no lo tiene (Loopa:SuiteCrm:SaleItemProductField vacío).</summary>
+    public string? SaleItemProductField { get; }
+
+    private static string? OptionalField(string value, string option) =>
+        string.IsNullOrWhiteSpace(value) ? null
+            : FieldName().IsMatch(value) ? value
+            : throw new InvalidOperationException($"Loopa:SuiteCrm:{option} tiene un nombre de campo inválido.");
 
     public string Module(LoopaModule module) => _modules[module];
 

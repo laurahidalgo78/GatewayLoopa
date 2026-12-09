@@ -7,7 +7,7 @@
   },
   "servers": [
     {
-      "url": "http://127.0.0.1:5099/"
+      "url": "http://localhost:8080/"
     }
   ],
   "paths": {
@@ -252,6 +252,56 @@
       }
     },
     "/api/v1/ventas": {
+      "get": {
+        "tags": [
+          "Loopa · Ventas"
+        ],
+        "summary": "Ventas del comercio, las más recientes primero (paginado; filtros opcionales por estado, tipoPago y codigo)",
+        "parameters": [
+          {
+            "name": "estado",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tipoPago",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "codigo",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pagina",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "limite",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
       "post": {
         "tags": [
           "Loopa · Ventas"
@@ -276,6 +326,81 @@
           },
           "required": true
         },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/ventas/{id}": {
+      "get": {
+        "tags": [
+          "Loopa · Ventas"
+        ],
+        "summary": "Detalle de una venta del comercio con sus ítems",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Loopa · Ventas"
+        ],
+        "summary": "Cambia el código o el estado de pago de una venta (una venta QR Bre-B solo pasa a pagada con la confirmación de la pasarela)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VentaPatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Loopa · Ventas"
+        ],
+        "summary": "Elimina una venta del comercio (SuiteCRM la marca como eliminada; sus ítems e ingresos se conservan)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK"
@@ -932,6 +1057,28 @@
           "comprobanteUrl": {
             "maxLength": 2048,
             "minLength": 0,
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "VentaPatchRequest": {
+        "type": "object",
+        "properties": {
+          "codigo": {
+            "maxLength": 150,
+            "minLength": 3,
+            "pattern": "^[^\\p{C}<>]+$",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "estado": {
+            "pattern": "^(pendiente|pagado|fallido|expirado|anulado)$",
             "type": [
               "null",
               "string"

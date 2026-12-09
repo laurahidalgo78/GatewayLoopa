@@ -134,6 +134,16 @@ public class SuiteCrmCatalogMappingTests
     public void An_invalid_product_tax_field_stops_the_startup() =>
         Assert.Throws<InvalidOperationException>(() => new SuiteCrmCatalog(new SuiteCrmOptions { ProductTaxField = "iva&filter[x]" }));
 
+    [Theory]
+    [InlineData("", null)]
+    [InlineData("product_id_c", "product_id_c")]
+    public void The_sale_item_product_field_is_configurable(string configured, string? expected) =>
+        Assert.Equal(expected, new SuiteCrmCatalog(new SuiteCrmOptions { SaleItemProductField = configured }).SaleItemProductField);
+
+    [Fact]
+    public void An_invalid_sale_item_product_field_stops_the_startup() =>
+        Assert.Throws<InvalidOperationException>(() => new SuiteCrmCatalog(new SuiteCrmOptions { SaleItemProductField = "producto]" }));
+
     /// <summary>Regresión: el contrato envía "type" (Good/Service) como atributo de AOS_Products.</summary>
     [Fact]
     public void Type_is_a_valid_attribute_name_as_in_the_contract() =>

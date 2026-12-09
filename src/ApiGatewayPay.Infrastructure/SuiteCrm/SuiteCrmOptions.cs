@@ -81,6 +81,14 @@ public sealed class SuiteCrmOptions
     /// tenga el campo, basta con poner aquí su nombre (p. ej. tax_c).
     /// </summary>
     public string ProductTaxField { get; set; } = "";
+
+    /// <summary>
+    /// Campo de LP_VentaItems con el id del producto vendido. Vacío por defecto: la instancia no lo tiene (2026-12-09), así que
+    /// los ítems guardan nombre, cantidad y precios, pero no el producto; una venta QR que se paga después no descuenta
+    /// inventario y el detalle muestra productoId null. Cuando SuiteCRM tenga el campo, basta con poner aquí su nombre.
+    /// </summary>
+    public string SaleItemProductField { get; set; } = "";
+
     public int MaxPageSize { get; set; } = 100;
 
     /// <summary>Sobrescrituras de nombres de módulo (clave = <see cref="LoopaModule"/>). Por defecto, los de loopav1.json.</summary>

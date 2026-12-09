@@ -216,6 +216,10 @@ public class LoopaInvoiceServiceTests
         public Task VoidAsync(LoopaContext context, string saleId, CancellationToken ct) => throw new NotSupportedException();
         public Task DecrementStockAsync(LoopaContext context, IReadOnlyList<SaleLine> lines, CancellationToken ct) => throw new NotSupportedException();
         public Task<SaleState?> GetStateAsync(LoopaContext context, string saleId, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyList<SaleSummary>> ListAllAsync(LoopaContext context, CancellationToken ct) => throw new NotSupportedException();
+        public Task<SaleSummary?> GetAsync(LoopaContext context, string saleId, CancellationToken ct) => throw new NotSupportedException();
+        public Task UpdateAsync(LoopaContext context, string saleId, SaleChanges changes, CancellationToken ct) => throw new NotSupportedException();
+        public Task<bool> DeleteAsync(LoopaContext context, string saleId, CancellationToken ct) => throw new NotSupportedException();
     }
 
     private sealed class InvoiceBackend : ILoopaInvoiceGateway

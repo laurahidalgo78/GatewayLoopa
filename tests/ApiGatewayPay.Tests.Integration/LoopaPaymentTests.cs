@@ -22,9 +22,11 @@ public class LoopaPaymentTests(LoopaApiFactory factory) : IClassFixture<LoopaApi
             ((string)income["tipo_registro_c"]!, (string)income["medio_pago_c"]!, (string)income["referencia_externa_c"]!, (string)income["estado_conciliacion_c"]!));
         Assert.Equal((20_000m, 0m, 20_000m), ((decimal)income["monto_bruto_c"]!, (decimal)income["comision_pasarela_c"]!, (decimal)income["monto_neto_c"]!));
 
-        // Sin usuario: la confirmación escribe con la cuenta de servicio, en nombre del comercio de la venta.
+        // Sin usuario: la confirmación escribe con la cuenta de servicio, en nombre del comercio vinculado a la venta.
         Assert.Contains(factory.SuiteCrm.Calls, c => c.Method == "PATCH" && c.Token == FakeSuiteCrm.ServiceToken && c.Body!.Contains("Pagado", StringComparison.Ordinal));
-        Assert.Equal(LoopaApiFactory.AccountId, (string)income["account_id_c"]!);
+        Assert.Contains(factory.SuiteCrm.Calls, c => c.Method == "GET" && c.Token == FakeSuiteCrm.ServiceToken &&
+                                                     c.Path == $"/Api/V8/module/LP_LP_Ventas/{saleId}/relationships/{FakeSuiteCrm.SalesRelationship}");
+        Assert.False(income.AsObject().ContainsKey("account_id_c"));
     }
 
     [Fact]
@@ -69,14 +71,17 @@ public class LoopaPaymentTests(LoopaApiFactory factory) : IClassFixture<LoopaApi
     [Fact]
     public async Task Movements_are_listed_only_for_the_commerce_and_only_for_users_suitecrm_allows()
     {
-        var sale = await (await Cashier()).PostJsonAsync("/api/v1/ventas", new { tipoPago = "efectivo", montoMinor = 55_000 }, HttpExtensions.NewKey());
-        var saleId = (await sale.JsonAsync()).GetProperty("id").GetString();
+        // Los ingresos de las ventas ya no llevan account_id_c (LP_Pagos no lo tiene): el listado muestra los movimientos de /pagos.
+        var admin = await Admin();
+        var created = await admin.PostJsonAsync("/api/v1/pagos",
+            new { tipo = "egreso", medioPago = "efectivo", montoMinor = 55_000, concepto = "Compra de empaques" }, HttpExtensions.NewKey());
+        var expenseId = (await created.JsonAsync()).GetProperty("id").GetString();
 
-        var list = await (await (await Admin()).GetAsync("/api/v1/pagos?tipo=ingreso")).JsonAsync();
+        var list = await (await admin.GetAsync("/api/v1/pagos?tipo=egreso")).JsonAsync();
         var items = list.GetProperty("items").EnumerateArray().ToList();
-        Assert.Contains(items, i => i.GetProperty("ventaId").GetString() == saleId && i.GetProperty("montoBrutoMinor").GetInt64() == 55_000);
+        Assert.Contains(items, i => i.GetProperty("id").GetString() == expenseId && i.GetProperty("montoBrutoMinor").GetInt64() == 55_000);
         Assert.DoesNotContain(items, i => i.GetProperty("id").GetString() == "pago-ajeno"); // devuelto por SuiteCRM, descartado por el gateway
-        Assert.All(items, i => Assert.Equal("ingreso", i.GetProperty("tipo").GetString()));
+        Assert.All(items, i => Assert.Equal("egreso", i.GetProperty("tipo").GetString()));
 
         Assert.Equal(HttpStatusCode.Forbidden, (await (await Cashier()).GetAsync("/api/v1/pagos")).StatusCode);
     }
@@ -137,7 +142,7 @@ public class LoopaPaymentTests(LoopaApiFactory factory) : IClassFixture<LoopaApi
     }
 
     private List<JsonObject> Incomes(string saleId) =>
-        [.. factory.SuiteCrm.Records("LP_LP_Pagos").Where(p => (string?)p["attributes"]!["venta_id_c"] == saleId)];
+        [.. factory.SuiteCrm.Linked("lp_lp_ventas_lp_lp_pagos", $"LP_LP_Ventas/{saleId}")];
 
     /// <summary>El pago se aplica en segundo plano (cola): se consulta el estado como lo haría la app (polling).</summary>
     private async Task WaitUntilPaidAsync(string saleId)

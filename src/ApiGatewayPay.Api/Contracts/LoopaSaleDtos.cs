@@ -15,16 +15,18 @@ public static class SaleApiValues
         ["transferencia"] = SalePaymentMethod.BankTransfer,
     };
 
+    public static readonly IReadOnlyDictionary<string, SaleStatus> Statuses = new Dictionary<string, SaleStatus>
+    {
+        ["pendiente"] = SaleStatus.Pending,
+        ["pagado"] = SaleStatus.Paid,
+        ["fallido"] = SaleStatus.Failed,
+        ["expirado"] = SaleStatus.Expired,
+        ["anulado"] = SaleStatus.Voided,
+    };
+
     public static string Method(SalePaymentMethod method) => Methods.First(m => m.Value == method).Key;
 
-    public static string Status(SaleStatus status) => status switch
-    {
-        SaleStatus.Pending => "pendiente",
-        SaleStatus.Paid => "pagado",
-        SaleStatus.Failed => "fallido",
-        SaleStatus.Expired => "expirado",
-        _ => "anulado",
-    };
+    public static string Status(SaleStatus status) => Statuses.First(s => s.Value == status).Key;
 }
 
 /// <summary>
@@ -100,4 +102,44 @@ public sealed record VentaEstadoResponse(string Id, string Codigo, string Estado
     public static VentaEstadoResponse From(SaleState s) => new(s.SaleId, s.Code, SaleApiValues.Status(s.Status),
         s.Method is { } m ? SaleApiValues.Method(m) : null, s.TotalMinor,
         s.Status == SaleStatus.Pending && s.Qr is { } qr ? new QrResponse(qr.Payload, qr.ExpiresAt) : null, s.UpdatedAt);
+}
+
+/// <param name="Estado">null si SuiteCRM tiene un estado que el gateway no conoce.</param>
+/// <param name="Origen">online, offline_contingencia… (origen_registro_c).</param>
+/// <param name="Items">Solo en el detalle (GET /api/v1/ventas/{id}).</param>
+public sealed record VentaDetalleResponse(
+    string Id, string Codigo, string? Estado, string? TipoPago, TotalesResponse Totales, bool Facturada, string? Origen, DateTime? Fecha,
+    QrResponse? Qr, DateTime? ActualizadoEn, IReadOnlyList<VentaLineaResponse>? Items)
+{
+    /// <summary>El QR solo se devuelve mientras la venta espera el pago.</summary>
+    public static VentaDetalleResponse From(SaleSummary s, IReadOnlyList<SaleLine>? lines = null) => new(
+        s.SaleId, s.Code, s.Status is { } status ? SaleApiValues.Status(status) : null, s.Method is { } m ? SaleApiValues.Method(m) : null,
+        TotalesResponse.From(s.Totals), s.Invoiced, s.Origin, s.SoldAt,
+        s.Status == SaleStatus.Pending && s.Qr is { } qr ? new QrResponse(qr.Payload, qr.ExpiresAt) : null, s.UpdatedAt,
+        lines?.Select(VentaLineaResponse.From).ToList());
+}
+
+public sealed record VentaLineaResponse(string? ProductoId, string Descripcion, decimal Cantidad, long PrecioUnitarioMinor, decimal PorcentajeIva, long SubtotalMinor)
+{
+    public static VentaLineaResponse From(SaleLine l) => new(l.ProductId, l.Description, l.Quantity, l.UnitPriceMinor, l.TaxPercentage, l.SubtotalMinor);
+}
+
+public sealed record VentasPaginaResponse(IReadOnlyList<VentaDetalleResponse> Items, int Pagina, bool HaySiguiente, int TotalPaginas);
+
+/// <summary>
+/// PATCH /api/v1/ventas/{id}: solo el código (name) y el estado de pago. Una venta QR Bre-B no pasa a "pagado" por aquí:
+/// la confirma la pasarela. Montos, medio de pago y facturada no se editan (un campo desconocido responde 400).
+/// </summary>
+public sealed record VentaPatchRequest : IValidatableObject
+{
+    [StringLength(150, MinimumLength = 3), RegularExpression(ProductoRequest.DisplayText)] public string? Codigo { get; init; }
+    [RegularExpression("^(pendiente|pagado|fallido|expirado|anulado)$")] public string? Estado { get; init; }
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (Codigo is null && Estado is null)
+            yield return new ValidationResult("Indique codigo, estado o ambos.", [nameof(Codigo), nameof(Estado)]);
+    }
+
+    public SaleChanges ToChanges() => new(Codigo?.Trim(), Estado is null ? null : SaleApiValues.Statuses[Estado]);
 }

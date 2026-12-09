@@ -250,6 +250,55 @@ public class LoopaSaleServiceTests
         Assert.Equal(SaleStatus.Expired, (await Service().GetStateAsync(Context, "venta-1", default)).Status);
     }
 
+    [Fact]
+    public async Task Sales_are_listed_newest_first_filtered_after_applying_the_qr_expiry_and_paged()
+    {
+        var now = _time.Now.UtcDateTime;
+        _sales.Summaries.AddRange([
+            Summary("v-old", SaleStatus.Paid, SalePaymentMethod.Cash, now.AddDays(-2)),
+            Summary("v-new", SaleStatus.Pending, SalePaymentMethod.QrBreB, now, new QrCharge("ch", "000201", now.AddMinutes(5))),
+            Summary("v-expired", SaleStatus.Pending, SalePaymentMethod.QrBreB, now.AddDays(-1), new QrCharge("ch2", "000201", now.AddMinutes(-1))),
+        ]);
+        var service = Service();
+
+        var all = await service.ListAsync(Context, new SaleFilter(null, null, null), 1, 50, default);
+        Assert.Equal(new[] { "v-new", "v-expired", "v-old" }, all.Items.Select(s => s.SaleId));
+        Assert.Equal(SaleStatus.Expired, all.Items[1].Status);
+
+        var pending = await service.ListAsync(Context, new SaleFilter(SaleStatus.Pending, null, null), 1, 50, default);
+        Assert.Equal("v-new", Assert.Single(pending.Items).SaleId); // el QR vencido ya no cuenta como pendiente
+
+        var page2 = await service.ListAsync(Context, new SaleFilter(null, null, "vta-"), 2, 2, default);
+        Assert.Equal(("v-old", 2, false, 2), (Assert.Single(page2.Items).SaleId, page2.Page, page2.HasNext, page2.TotalPages));
+    }
+
+    [Fact]
+    public async Task A_qr_sale_is_not_marked_paid_by_hand_but_its_code_and_other_states_change()
+    {
+        _sales.Summaries.Add(Summary("v-qr", SaleStatus.Pending, SalePaymentMethod.QrBreB, _time.Now.UtcDateTime));
+        var service = Service();
+
+        var ex = await Assert.ThrowsAsync<AppException>(() => service.UpdateAsync(Context, "v-qr", new SaleChanges(null, SaleStatus.Paid), default));
+        Assert.Equal((ErrorKind.BusinessRule, "qr_payment_not_confirmed"), (ex.Kind, ex.Code));
+        Assert.Empty(_sales.Changes);
+
+        await service.UpdateAsync(Context, "v-qr", new SaleChanges("VTA-MESA-1", SaleStatus.Voided), default);
+        Assert.Equal(new SaleChanges("VTA-MESA-1", SaleStatus.Voided), Assert.Single(_sales.Changes));
+    }
+
+    [Fact]
+    public async Task Editing_or_deleting_a_sale_that_is_not_of_the_commerce_is_not_found()
+    {
+        var service = Service();
+        Assert.Equal("sale_not_found", (await Assert.ThrowsAsync<AppException>(() => service.UpdateAsync(Context, "venta-ajena", new SaleChanges("X", null), default))).Code);
+        Assert.Equal("sale_not_found", (await Assert.ThrowsAsync<AppException>(() => service.DeleteAsync(Context, "venta-ajena", default))).Code);
+        Assert.Empty(_sales.Changes);
+        Assert.DoesNotContain(_sales.Calls, c => c.StartsWith("delete:", StringComparison.Ordinal));
+    }
+
+    private static SaleSummary Summary(string id, SaleStatus status, SalePaymentMethod method, DateTime soldAt, QrCharge? qr = null) =>
+        new(id, $"VTA-{id}", status, method, new SaleTotals(10_000, 0, 0, 0, 10_000), false, "online", soldAt, qr, soldAt);
+
     private LoopaSaleService Service()
     {
         var options = new StaticMonitor<LoopaSaleOptions>(new LoopaSaleOptions());
@@ -322,6 +371,25 @@ public class LoopaSaleServiceTests
         public Task AttachQrChargeAsync(LoopaContext context, string saleId, QrCharge charge, CancellationToken ct) => Step("qr");
         public Task DecrementStockAsync(LoopaContext context, IReadOnlyList<SaleLine> lines, CancellationToken ct) => Step("stock");
         public Task<SaleState?> GetStateAsync(LoopaContext context, string saleId, CancellationToken ct) => Task.FromResult(State);
+
+        /// <summary>Ventas del comercio en el backend (las de otros comercios ya no llegan: el adaptador las descarta).</summary>
+        public List<SaleSummary> Summaries { get; } = [];
+        public List<SaleChanges> Changes { get; } = [];
+
+        public Task<IReadOnlyList<SaleSummary>> ListAllAsync(LoopaContext context, CancellationToken ct) => Task.FromResult<IReadOnlyList<SaleSummary>>(Summaries);
+        public Task<SaleSummary?> GetAsync(LoopaContext context, string saleId, CancellationToken ct) => Task.FromResult(Summaries.FirstOrDefault(s => s.SaleId == saleId));
+
+        public Task UpdateAsync(LoopaContext context, string saleId, SaleChanges changes, CancellationToken ct)
+        {
+            Changes.Add(changes);
+            return Task.CompletedTask;
+        }
+
+        public Task<bool> DeleteAsync(LoopaContext context, string saleId, CancellationToken ct)
+        {
+            Calls.Add($"delete:{saleId}");
+            return Task.FromResult(Summaries.RemoveAll(s => s.SaleId == saleId) > 0);
+        }
 
         public Task VoidAsync(LoopaContext context, string saleId, CancellationToken ct)
         {

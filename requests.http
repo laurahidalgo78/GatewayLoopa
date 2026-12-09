@@ -121,6 +121,45 @@ Authorization: Bearer {{login.response.body.$.access_token}}
 GET {{base}}/api/v1/eventos
 Authorization: Bearer {{login.response.body.$.access_token}}
 
+### 5.7 Ventas del comercio, las más recientes primero. Filtros opcionales: estado, tipoPago, codigo (texto del nombre).
+GET {{base}}/api/v1/ventas?pagina=1&limite=20
+Authorization: Bearer {{login.response.body.$.access_token}}
+
+### 5.8 Solo las ventas QR pendientes.
+GET {{base}}/api/v1/ventas?estado=pendiente&tipoPago=qr_breb
+Authorization: Bearer {{login.response.body.$.access_token}}
+
+### 5.9 Detalle de la venta en efectivo (5.1): totales, origen, facturada e ítems.
+GET {{base}}/api/v1/ventas/{{ventaEfectivo.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.access_token}}
+
+### 5.10 Editar el código (name) de una venta. Solo se editan "codigo" y "estado"; los montos no.
+PATCH {{base}}/api/v1/ventas/{{ventaEfectivo.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+
+{ "codigo": "VTA-MESA-4" }
+
+### 5.11 Una venta QR no se marca pagada a mano: 422 qr_payment_not_confirmed (la confirma la pasarela).
+PATCH {{base}}/api/v1/ventas/{{ventaQr.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+
+{ "estado": "pagado" }
+
+### 5.12 Venta de prueba para eliminar.
+# @name ventaBorrar
+POST {{base}}/api/v1/ventas
+Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+Idempotency-Key: prueba-venta-borrar-0001
+
+{ "tipoPago": "nequi", "montoMinor": 900000 }
+
+### 5.13 Eliminarla (204). Después, GET /api/v1/ventas/{id} responde 404.
+DELETE {{base}}/api/v1/ventas/{{ventaBorrar.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.access_token}}
+
 ### ---------------------------------------------------------------------------------------------
 ### 6. Factura electrónica de la venta en efectivo (proveedor DIAN simulado en desarrollo).
 ###    Requiere en la parametrización del comercio fe_habilitada_c = 1 y una resolución vigente.

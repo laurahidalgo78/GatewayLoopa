@@ -106,5 +106,5 @@ public class LoopaSyncTests(LoopaApiFactory factory) : IClassFixture<LoopaApiFac
     private System.Text.Json.Nodes.JsonNode Sale(string id) => factory.SuiteCrm.Record("LP_LP_Ventas", id)!["attributes"]!;
 
     private System.Text.Json.Nodes.JsonNode Income(string saleId) =>
-        Assert.Single(factory.SuiteCrm.Records("LP_LP_Pagos"), p => (string?)p["attributes"]!["venta_id_c"] == saleId)["attributes"]!;
+        Assert.Single(factory.SuiteCrm.Linked("lp_lp_ventas_lp_lp_pagos", $"LP_LP_Ventas/{saleId}"))["attributes"]!;
 }

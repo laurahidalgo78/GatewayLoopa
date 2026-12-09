@@ -113,7 +113,7 @@ JobWorker ── consulta autenticada del cargo a Openpay ──▶ si está pag
 | Decisión | Por qué |
 |---|---|
 | SuiteCRM es la fuente de verdad; el gateway solo guarda estado técnico | Ventas, pagos, facturas, productos y casos viven en SuiteCRM. El gateway guarda solo lo que SuiteCRM no puede garantizar: sesiones, idempotencia, numeración de facturas y bandeja de webhooks. |
-| El comercio sale siempre del token (`tid`) y cada consulta se filtra por comercio (`account_id_c`; `account_id` en Cases) y se verifica localmente | Un filtro mal interpretado por SuiteCRM nunca expone datos de otro comercio (fail-closed). |
+| El comercio sale siempre del token (`tid`) y cada consulta se filtra por comercio (`account_id_c`; `account_id` en Cases; en ventas, la relación `accounts_lp_lp_ventas_1`) y se verifica localmente | Un filtro mal interpretado por SuiteCRM nunca expone datos de otro comercio (fail-closed). |
 | Token del usuario para operaciones de usuario; cuenta de servicio solo para flujos de sistema | Los roles y permisos los gestiona SuiteCRM (ACLRoles y SecurityGroups) y se aplican a cada acción del usuario; el gateway no los replica. |
 | Montos en unidades mínimas (`long ...Minor`) en la API | Sin errores de punto flotante; el JSON estricto rechaza `"100"` como número. Hacia SuiteCRM viajan en pesos. |
 | Reserva local de la clave de idempotencia + compensación | SuiteCRM no tiene transacciones: consultar y luego crear no es atómico. Un paso fallido anula la venta en lugar de dejarla a medias. |

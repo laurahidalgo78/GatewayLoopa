@@ -14,11 +14,14 @@ namespace ApiGatewayPay.Tests.Integration;
 ///   ve la tesorería y un usuario de otro comercio no ve La Espiga; el gateway solo transmite el 403;
 /// - comercio, parametrización con secretos que nunca deben salir del gateway, perfiles públicos y catálogo con productos
 ///   ajenos o inactivos que el gateway debe descartar;
-/// - alta y edición de registros.
+/// - alta, edición y borrado de registros, y vínculos entre ellos (relaciones), que se leen desde ambos extremos;
+/// - como la instancia real, LP_LP_Ventas no tiene account_id_c (el comercio de una venta es el de accounts_lp_lp_ventas_1),
+///   y LP_LP_VentaItems y LP_LP_Pagos no tienen venta_id_c (se vinculan a la venta por relación).
 /// Registra qué token usó cada llamada: así se verifica qué datos se leen con el token del usuario y cuáles con la cuenta de servicio.
 /// </summary>
 public sealed class FakeSuiteCrm
 {
+    public const string SalesRelationship = "accounts_lp_lp_ventas_1";
     public const string Password = "Clave-Correcta-1";
     public const string ServiceToken = "svc-token";
     public const string CreatedId = "prod-nuevo";
@@ -36,10 +39,22 @@ public sealed class FakeSuiteCrm
     private readonly ConcurrentQueue<SuiteCrmCall> _calls = new();
     private readonly ConcurrentDictionary<string, JsonObject> _records = new();
     private readonly ConcurrentDictionary<string, bool> _failingCreates = new();
+    private readonly ConcurrentDictionary<(string Name, string From, string To), bool> _links = new()
+    {
+        [(SalesRelationship, "Accounts/otro-comercio", "LP_LP_Ventas/venta-ajena")] = true,
+    };
     private int _tokenRequests;
     private int _ids;
 
     public int TokenRequests => Volatile.Read(ref _tokenRequests);
+
+    /// <summary>true si el gateway vinculó los dos registros ("Módulo/id") con esa relación.</summary>
+    public bool IsLinked(string relationship, string from, string to) => _links.ContainsKey((relationship, from, to));
+
+    /// <summary>Registros guardados que el gateway vinculó a <paramref name="from"/> ("Módulo/id") con esa relación.</summary>
+    public IReadOnlyList<JsonObject> Linked(string relationship, string from) =>
+        [.. _links.Keys.Where(l => l.Name == relationship && l.From == from).Select(l => l.To.Split('/'))
+            .Select(to => Record(to[0], to[1])).OfType<JsonObject>()];
 
     public IReadOnlyList<SuiteCrmCall> Calls => [.. _calls];
 
@@ -92,12 +107,11 @@ public sealed class FakeSuiteCrm
             ("GET", "/Api/V8/module/LP_LP_Ventas") => Data(Filtered("LP_LP_Ventas", query)),
             ("GET", "/Api/V8/module/LP_LP_Pagos") => Data(Filtered("LP_LP_Pagos", query, ForeignPayment)),
             ("GET", "/Api/V8/module/LP_LP_Ventas/venta-ajena") => Data(ForeignSale),
-            ("GET", var p) when p.EndsWith("/relationships/lp_lp_ventas_lp_lp_ventaitems", StringComparison.Ordinal) =>
-                Data("[" + string.Join(',', Records("LP_LP_VentaItems")
-                    .Where(i => (string?)i["attributes"]!["venta_id_c"] == p.Split('/')[5]).Select(i => i.ToJsonString())) + "]"),
+            ("GET", var p) when p.Contains("/relationships/", StringComparison.Ordinal) => Data(Related(p)),
             ("GET", var p) when p.StartsWith("/Api/V8/module/LP_LP_Ventas/", StringComparison.Ordinal) =>
-                Record("LP_LP_Ventas", p[(p.LastIndexOf('/') + 1)..]) is { } sale ? Data(sale.ToJsonString()) : new HttpResponseMessage(HttpStatusCode.NotFound),
-            ("POST", var p) when p.Contains("/relationships/", StringComparison.Ordinal) => Json(HttpStatusCode.OK, """{"meta":{"message":"ok"}}""", VndApi),
+                Record("LP_LP_Ventas", p[(p.LastIndexOf('/') + 1)..]) is { } sale ? Data(sale.ToJsonString()) : NotFound("LP_LP_Ventas", p[(p.LastIndexOf('/') + 1)..]),
+            ("POST", var p) when p.Contains("/relationships/", StringComparison.Ordinal) => Link(p, body!),
+            ("DELETE", var p) => Delete(p),
             ("GET", "/Api/V8/module/Contacts") => Data(Filtered("Contacts", query)),
             ("GET", "/Api/V8/module/LP_LP_FacturacionElectronica") => Data(Filtered("LP_LP_FacturacionElectronica", query)),
             ("GET", "/Api/V8/module/Cases") => Data(Filtered("Cases", query, ForeignCase)),
@@ -107,6 +121,43 @@ public sealed class FakeSuiteCrm
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         };
     }
+
+    /// <summary>POST /Api/V8/module/{módulo}/{id}/relationships/{relación} con {"data":{"type","id"}}.</summary>
+    private HttpResponseMessage Link(string path, string body)
+    {
+        var parts = path.Split('/'); // "", Api, V8, module, {módulo}, {id}, relationships, {relación}
+        var data = JsonNode.Parse(body)!["data"]!;
+        _links[(parts[7], $"{parts[4]}/{parts[5]}", $"{(string)data["type"]!}/{(string)data["id"]!}")] = true;
+        return Json(HttpStatusCode.OK, """{"meta":{"message":"ok"}}""", VndApi);
+    }
+
+    /// <summary>
+    /// GET de una relación desde cualquiera de sus extremos. Como SuiteCRM V8: solo tipo e id, y el tipo de los módulos nativos
+    /// en singular (Account).
+    /// </summary>
+    private string Related(string path)
+    {
+        var parts = path.Split('/');
+        var (name, self) = (parts[7], $"{parts[4]}/{parts[5]}");
+        var others = _links.Keys.Where(l => l.Name == name && l.From == self).Select(l => l.To)
+            .Concat(_links.Keys.Where(l => l.Name == name && l.To == self).Select(l => l.From));
+        return "[" + string.Join(',', others.Select(o => o.Split('/')).Select(o =>
+            new JsonObject { ["type"] = o[0] == "Accounts" ? "Account" : o[0], ["id"] = o[1] }.ToJsonString())) + "]";
+    }
+
+    /// <summary>DELETE /Api/V8/module/{módulo}/{id}: SuiteCRM marca el registro como eliminado y deja de devolverlo.</summary>
+    private HttpResponseMessage Delete(string path)
+    {
+        var parts = path.Split('/');
+        if (parts.Length != 6) return new HttpResponseMessage(HttpStatusCode.NotFound);
+        return _records.TryRemove($"{parts[4]}/{parts[5]}", out _)
+            ? Json(HttpStatusCode.OK, """{"meta":{"message":"Record is deleted"}}""", VndApi)
+            : NotFound(parts[4], parts[5]);
+    }
+
+    /// <summary>Como la instancia real: un registro que no existe o fue eliminado responde 400, no 404.</summary>
+    private static HttpResponseMessage NotFound(string type, string id) => Json(HttpStatusCode.BadRequest,
+        $$$"""{"errors":{"status":400,"title":null,"detail":"The {{{type}}} with id {{{id}}} is not found"}}""", VndApi);
 
     /// <summary>GET /Api/V8/module/{módulo}/{id} de un registro creado o editado por el gateway.</summary>
     private string? StoredRecord(string path)
@@ -139,8 +190,9 @@ public sealed class FakeSuiteCrm
          "medio_pago_c":"Efectivo","monto_bruto_c":"999","monto_neto_c":"999","fecha_movimiento_c":"2026-12-01 10:00:00"}}
         """;
 
+    /// <summary>Venta de otro comercio (vinculada a otro-comercio por accounts_lp_lp_ventas_1).</summary>
     private const string ForeignSale =
-        """{"type":"LP_LP_Ventas","id":"venta-ajena","attributes":{"name":"VTA-AJENA","account_id_c":"otro-comercio","estado_pago_c":"Pagado"}}""";
+        """{"type":"LP_LP_Ventas","id":"venta-ajena","attributes":{"name":"VTA-AJENA","estado_pago_c":"Pagado","tipo_pago_c":"Efectivo","valor_total_c":"5000"}}""";
 
     private const string Account = $$$"""
         {"type":"Accounts","id":"{{{LoopaApiFactory.AccountId}}}","attributes":{"name":"Panadería La Espiga",
@@ -200,6 +252,7 @@ public sealed class FakeSuiteCrm
         var data = JsonNode.Parse(body)!["data"]!.AsObject();
         var type = data["type"]!.GetValue<string>();
         if (_failingCreates.ContainsKey(type)) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        if (InvalidProperty(type, data) is { } invalid) return invalid;
         var id = type == "AOS_Products" ? CreatedId : $"{type.ToLowerInvariant()}-{Interlocked.Increment(ref _ids)}";
         data["id"] = id;
         if (type == "Cases") data["attributes"]!["case_number"] = (1000 + Interlocked.Increment(ref _ids)).ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -212,6 +265,7 @@ public sealed class FakeSuiteCrm
     {
         var data = JsonNode.Parse(body)!["data"]!.AsObject();
         var (type, id) = (data["type"]!.GetValue<string>(), data["id"]!.GetValue<string>());
+        if (InvalidProperty(type, data) is { } invalid) return invalid;
         var stored = _records.GetOrAdd($"{type}/{id}", _ => new JsonObject { ["type"] = type, ["id"] = id, ["attributes"] = new JsonObject() });
         lock (stored)
         {
@@ -219,6 +273,19 @@ public sealed class FakeSuiteCrm
             return Json(HttpStatusCode.OK, new JsonObject { ["data"] = stored.DeepClone() }.ToJsonString(), VndApi);
         }
     }
+
+    /// <summary>Campos que la instancia real no tiene: SuiteCRM rechaza el alta o la edición que los envía.</summary>
+    private static readonly Dictionary<string, string[]> MissingFields = new()
+    {
+        ["LP_LP_Ventas"] = ["account_id_c"],
+        ["LP_LP_VentaItems"] = ["venta_id_c"],
+        ["LP_LP_Pagos"] = ["venta_id_c"],
+    };
+
+    private static HttpResponseMessage? InvalidProperty(string type, JsonObject data) =>
+        MissingFields.TryGetValue(type, out var missing) && missing.FirstOrDefault(f => data["attributes"]?.AsObject().ContainsKey(f) == true) is { } field
+            ? Json(HttpStatusCode.BadRequest, $$$"""{"errors":{"status":400,"title":"Bad Request","detail":"Property {{{field}}} in {{{type}}} module is invalid"}}""", VndApi)
+            : null;
 
     /// <summary>Permisos que en SuiteCRM dan los roles y grupos de seguridad de cada usuario.</summary>
     private static bool DeniedBySuiteCrm(string method, string path, string? token, string? body)

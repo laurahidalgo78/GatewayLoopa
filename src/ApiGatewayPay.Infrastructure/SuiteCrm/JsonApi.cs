@@ -56,6 +56,20 @@ public static partial class JsonApi
         return new SuiteCrmPage(items, pageNumber, totalPages, totalPages is { } t ? pageNumber < t : hasNextLink);
     }
 
+    /// <summary>Registros de una relación: un arreglo, o un objeto (o null) si el otro extremo es uno solo.</summary>
+    public static IReadOnlyList<SuiteCrmRecord> ReadRelated(JsonElement root, string expectedType)
+    {
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("data", out var data))
+            throw new SuiteCrmContractException("La respuesta de una relación no contiene 'data'.");
+        return data.ValueKind switch
+        {
+            JsonValueKind.Array => [.. data.EnumerateArray().Select(item => ReadRecord(item, expectedType))],
+            JsonValueKind.Object => [ReadRecord(data, expectedType)],
+            JsonValueKind.Null => [],
+            _ => throw new SuiteCrmContractException("La respuesta de una relación tiene un 'data' inválido."),
+        };
+    }
+
     /// <summary>Título del primer error ("errors" como arreglo JSON:API u objeto, según versión). Solo para el log.</summary>
     /// <summary>
     /// "title: detail" del primer error, solo para el log. El título suele ser genérico ("Bad Request"); el motivo (campo u

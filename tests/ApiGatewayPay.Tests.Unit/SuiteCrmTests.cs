@@ -195,6 +195,26 @@ public class SuiteCrmClientTests
     }
 
     [Fact]
+    public async Task A_record_that_does_not_exist_or_was_deleted_is_not_found_even_with_a_400()
+    {
+        // SuiteCRM V8 responde 400 (no 404) a un registro inexistente o eliminado.
+        HttpResponseMessage NotFound(SuiteCrmCapturedRequest _) => Json(HttpStatusCode.BadRequest,
+            $$$"""{"errors":{"status":400,"title":null,"detail":"The LP_LP_Ventas with id {{{VentaId}}} is not found"}}""");
+        Assert.Null(await Client(new SuiteCrmHttpFake(NotFound)).GetAsync(LoopaModule.Ventas, VentaId, default));
+        Assert.False(await Client(new SuiteCrmHttpFake(NotFound)).DeleteAsync(LoopaModule.Ventas, VentaId, default));
+        Assert.Empty(await Client(new SuiteCrmHttpFake(NotFound)).ListRelatedInverseAsync(LoopaRelationship.ComercioVentas, VentaId, default));
+    }
+
+    [Fact]
+    public async Task Any_other_400_is_still_a_rejection()
+    {
+        var http = new SuiteCrmHttpFake(_ => Json(HttpStatusCode.BadRequest,
+            """{"errors":{"status":400,"title":"Bad Request","detail":"Property venta_id_c in LP_LP_VentaItems module is invalid"}}"""));
+        var ex = await Assert.ThrowsAsync<AppException>(() => Client(http).GetAsync(LoopaModule.Ventas, VentaId, default));
+        Assert.Equal("backend_rejected", ex.Code);
+    }
+
+    [Fact]
     public async Task Delete_is_idempotent()
     {
         var http = new SuiteCrmHttpFake(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
@@ -209,6 +229,25 @@ public class SuiteCrmClientTests
         await Client(http).LinkAsync(LoopaRelationship.ComercioVentas, AccountId, VentaId, default);
         Assert.Equal($"https://crm.loopa.test/Api/V8/module/Accounts/{AccountId}/relationships/accounts_lp_lp_ventas_1", http.Requests[0].Uri);
         Assert.Equal($$$"""{"data":{"type":"LP_LP_Ventas","id":"{{{VentaId}}}"}}""", http.Requests[0].Body);
+    }
+
+    [Fact]
+    public async Task The_commerce_of_a_sale_is_read_from_the_sale_side_of_the_relationship()
+    {
+        var http = new SuiteCrmHttpFake(_ => Json(HttpStatusCode.OK, $$$"""{"data":[{"type":"Account","id":"{{{AccountId}}}"}]}"""));
+        var owners = await Client(http).ListRelatedInverseAsync(LoopaRelationship.ComercioVentas, VentaId, default);
+        Assert.Equal($"https://crm.loopa.test/Api/V8/module/LP_LP_Ventas/{VentaId}/relationships/accounts_lp_lp_ventas_1", http.Requests[0].Uri);
+        Assert.Equal(AccountId, Assert.Single(owners).Id);
+    }
+
+    [Theory]
+    [InlineData("""{"data":[]}""", 0)]
+    [InlineData("""{"data":null}""", 0)]
+    [InlineData("""{"data":{"type":"Account","id":"acc-1"}}""", 1)]
+    public void A_relationship_with_one_or_no_record_is_read(string json, int count)
+    {
+        using var document = JsonDocument.Parse(json);
+        Assert.Equal(count, JsonApi.ReadRelated(document.RootElement, "Accounts").Count);
     }
 
     [Fact]

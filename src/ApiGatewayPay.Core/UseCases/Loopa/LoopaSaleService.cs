@@ -77,13 +77,59 @@ public sealed class LoopaSaleService(
     /// <summary>Polling de respaldo de la confirmación de pago (GET /api/v1/ventas/{id}/estado).</summary>
     public async Task<SaleState> GetStateAsync(LoopaContext context, string saleId, CancellationToken ct)
     {
-        var state = await sales.GetStateAsync(context, saleId, ct)
-            ?? throw AppException.NotFound("sale_not_found", "Venta no encontrada.");
-        // Un QR vencido sin pago se informa como expirado aunque el backend aún diga Pendiente.
-        return state.Status == SaleStatus.Pending && state.Qr is { } qr && qr.ExpiresAt <= time.GetUtcNow().UtcDateTime
-            ? state with { Status = SaleStatus.Expired }
-            : state;
+        var state = await sales.GetStateAsync(context, saleId, ct) ?? throw SaleNotFound();
+        return IsExpired(state.Status, state.Qr) ? state with { Status = SaleStatus.Expired } : state;
     }
+
+    /// <summary>Ventas del comercio, las más recientes primero (GET /api/v1/ventas).</summary>
+    public async Task<SalePage> ListAsync(LoopaContext context, SaleFilter filter, int page, int pageSize, CancellationToken ct)
+    {
+        var matching = (await sales.ListAllAsync(context, ct))
+            .Select(Effective)
+            .Where(filter.Matches)
+            .OrderByDescending(s => s.SoldAt ?? DateTime.MinValue).ThenBy(s => s.Code, StringComparer.Ordinal)
+            .ToList();
+        var totalPages = Math.Max(1, (matching.Count + pageSize - 1) / pageSize);
+        return new SalePage(matching.Skip((page - 1) * pageSize).Take(pageSize).ToList(), page, page < totalPages, totalPages);
+    }
+
+    /// <summary>Detalle de una venta del comercio con sus ítems (GET /api/v1/ventas/{id}).</summary>
+    public async Task<(SaleSummary Sale, IReadOnlyList<SaleLine> Lines)> GetAsync(LoopaContext context, string saleId, CancellationToken ct)
+    {
+        var sale = await RequireAsync(context, saleId, ct);
+        return (sale, await sales.GetLinesAsync(context, saleId, ct));
+    }
+
+    /// <summary>
+    /// PATCH /api/v1/ventas/{id}: código y estado de pago. Una venta QR Bre-B solo pasa a pagada cuando la pasarela confirma
+    /// el cobro (webhook + consulta), nunca a mano. Cambiar el estado no crea ni reversa el Ingreso en LP_Pagos.
+    /// </summary>
+    public async Task<(SaleSummary Sale, IReadOnlyList<SaleLine> Lines)> UpdateAsync(LoopaContext context, string saleId, SaleChanges changes, CancellationToken ct)
+    {
+        var sale = await RequireAsync(context, saleId, ct);
+        if (changes.Status == SaleStatus.Paid && sale.Method == SalePaymentMethod.QrBreB && sale.Status != SaleStatus.Paid)
+            throw AppException.BusinessRule("qr_payment_not_confirmed", "Una venta QR Bre-B solo pasa a pagada cuando la pasarela confirma el cobro.");
+        await sales.UpdateAsync(context, saleId, changes, ct);
+        return await GetAsync(context, saleId, ct);
+    }
+
+    /// <summary>DELETE /api/v1/ventas/{id}: cualquier venta del comercio (SuiteCRM la marca como eliminada).</summary>
+    public async Task DeleteAsync(LoopaContext context, string saleId, CancellationToken ct)
+    {
+        await RequireAsync(context, saleId, ct);
+        if (!await sales.DeleteAsync(context, saleId, ct)) throw SaleNotFound();
+    }
+
+    private async Task<SaleSummary> RequireAsync(LoopaContext context, string saleId, CancellationToken ct) =>
+        Effective(await sales.GetAsync(context, saleId, ct) ?? throw SaleNotFound());
+
+    private SaleSummary Effective(SaleSummary sale) => IsExpired(sale.Status, sale.Qr) ? sale with { Status = SaleStatus.Expired } : sale;
+
+    /// <summary>Un QR vencido sin pago se informa como expirado aunque el backend aún diga Pendiente.</summary>
+    private bool IsExpired(SaleStatus? status, QrCharge? qr) =>
+        status == SaleStatus.Pending && qr is { } q && q.ExpiresAt <= time.GetUtcNow().UtcDateTime;
+
+    private static AppException SaleNotFound() => AppException.NotFound("sale_not_found", "Venta no encontrada.");
 
     /// <summary>Valida y calcula la venta sin escribir nada en el backend.</summary>
     private async Task<(SaleDraft, CommerceSettings)> PrepareAsync(LoopaContext context, SaleCommand c, CancellationToken ct)
