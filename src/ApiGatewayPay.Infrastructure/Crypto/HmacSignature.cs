@@ -5,7 +5,7 @@ namespace ApiGatewayPay.Infrastructure.Crypto;
 
 /// <summary>
 /// Firma HMAC-SHA256 de mensajes con timestamp y nonce: "{timestamp}.{nonce}.{body}".
-/// Usada para webhooks entrantes, notificaciones al backend y firma de peticiones a bancos tipo HMAC.
+/// Usada para verificar los webhooks de la pasarela y firmar las alertas salientes.
 /// </summary>
 public static class HmacSignature
 {

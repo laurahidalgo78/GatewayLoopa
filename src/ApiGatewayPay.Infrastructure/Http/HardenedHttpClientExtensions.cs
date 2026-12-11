@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Security;
 using System.Security.Authentication;
-using ApiGatewayPay.Infrastructure.Bank.Tls;
+using ApiGatewayPay.Infrastructure.Tls;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http.Resilience;
 using Microsoft.Extensions.Logging;
@@ -23,6 +23,7 @@ public static class HardenedHttpClientExtensions
     {
         if (options.ClientCertificate is { IsConfigured: true } certificate)
             services.AddSingleton(new CertificateRegistration(name, certificate));
+        var allowedPrivateNetworks = SsrfGuard.ParseAllowedPrivateNetworks(name, options.AllowedPrivateNetworks); // fail-fast al registrar
         var builder = services.AddHttpClient(name, c =>
             {
                 c.Timeout = Timeout.InfiniteTimeSpan; // los timeouts los gestiona el pipeline de resiliencia
@@ -58,7 +59,7 @@ public static class HardenedHttpClientExtensions
                     PooledConnectionLifetime = TimeSpan.FromMinutes(5),
                     MaxResponseHeadersLength = 64,
                     SslOptions = ssl,
-                    ConnectCallback = SsrfGuard.CreateConnectCallback(options.AllowPrivateNetworks),
+                    ConnectCallback = SsrfGuard.CreateConnectCallback(options.AllowPrivateNetworks, allowedPrivateNetworks),
                 };
             })
             .SetHandlerLifetime(TimeSpan.FromMinutes(2))
@@ -105,6 +106,7 @@ public static class HardenedHttpClientExtensions
         var copy = new OutboundHttpOptions
         {
             AllowedHosts = [.. o.AllowedHosts], RequireHttps = o.RequireHttps, AllowPrivateNetworks = o.AllowPrivateNetworks,
+            AllowedPrivateNetworks = [.. o.AllowedPrivateNetworks],
             TimeoutSeconds = o.TimeoutSeconds, AttemptTimeoutSeconds = o.AttemptTimeoutSeconds, MaxRetries = o.MaxRetries,
             CircuitBreakerFailureRatio = o.CircuitBreakerFailureRatio, CircuitBreakerMinimumThroughput = o.CircuitBreakerMinimumThroughput,
             CircuitBreakerBreakSeconds = o.CircuitBreakerBreakSeconds, PinnedSpkiSha256 = [.. o.PinnedSpkiSha256],

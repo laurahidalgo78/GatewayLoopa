@@ -1,78 +1,57 @@
 namespace ApiGatewayPay.Api.Security;
 
+/// <summary>
+/// Autenticación del gateway: el usuario inicia sesión con su cuenta de SuiteCRM (POST /api/v1/auth/login) y el gateway
+/// emite su propio JWT para la App Móvil y el Portal Angular de Loopa.
+/// </summary>
 public sealed class AuthOptions
 {
     public const string Section = "Auth";
 
-    /// <summary>Oidc (producción: IdP externo) | Local (solo desarrollo/sandbox: emisor integrado).</summary>
-    public string Mode { get; set; } = "Oidc";
-    public OidcOptions Oidc { get; set; } = new();
     public ClaimNames Claims { get; set; } = new();
-    public StepUpOptions StepUp { get; set; } = new();
-    public LocalAuthOptions Local { get; set; } = new();
+    public LoopaAuthOptions Loopa { get; set; } = new();
 }
 
-public sealed class OidcOptions
+/// <summary>Tokens que emite el gateway.</summary>
+public sealed class LoopaAuthOptions
 {
-    public string Authority { get; set; } = "";
-    public string Audience { get; set; } = "apigatewaypay";
-    public bool RequireHttpsMetadata { get; set; } = true;
+    public string Issuer { get; set; } = "https://localhost/loopa";
+    public string Audience { get; set; } = "loopa-gateway";
+    public int AccessTokenMinutes { get; set; } = 5;
+    public int RefreshTokenMinutes { get; set; } = 60;
+    /// <summary>Duración máxima de la sesión (un turno de caja), aunque se siga refrescando.</summary>
+    public int SessionHours { get; set; } = 12;
+    /// <summary>PEM EC P-256. Obligatorio en producción; vacío en desarrollo = clave efímera.</summary>
+    public string? SigningKeySecretName { get; set; }
+    public int MaxFailedLogins { get; set; } = 5;
+    public int LockoutMinutes { get; set; } = 15;
 }
 
 public sealed class ClaimNames
 {
+    /// <summary>Comercio (account_id de SuiteCRM).</summary>
     public string Tenant { get; set; } = "tid";
     public string Scope { get; set; } = "scope";
 }
 
-/// <summary>Autenticación reforzada (RFC 9470): MFA reciente para operaciones sensibles.</summary>
-public sealed class StepUpOptions
-{
-    public List<string> AcceptedAcr { get; set; } = ["urn:agp:loa:mfa"];
-    public List<string> AcceptedAmr { get; set; } = ["mfa", "otp", "hwk", "swk"];
-    public int MaxAgeSeconds { get; set; } = 300;
-    public string RequiredAcr { get; set; } = "urn:agp:loa:mfa";
-}
-
-public sealed class LocalAuthOptions
-{
-    public string Issuer { get; set; } = "https://localhost/agp-dev";
-    public string Audience { get; set; } = "apigatewaypay";
-    public int AccessTokenMinutes { get; set; } = 5;
-    public int RefreshTokenMinutes { get; set; } = 30;
-    public int SessionHours { get; set; } = 8;
-    public string? SigningKeySecretName { get; set; }
-    public int MaxFailedLogins { get; set; } = 5;
-    public int LockoutMinutes { get; set; } = 15;
-    public List<LocalUser> Users { get; set; } = [];
-}
-
-public sealed class LocalUser
-{
-    public string Username { get; set; } = "";
-    public string PasswordHash { get; set; } = "";
-    public string TotpSecretName { get; set; } = "";
-    public string TenantId { get; set; } = "";
-    public List<string> Scopes { get; set; } = [];
-}
-
+/// <summary>Un scope por grupo de endpoints del documento técnico (§6). Se asignan por perfil en Loopa:Access:Roles.</summary>
 public static class Scopes
 {
-    public const string PaymentsRead = "payments:read";
-    public const string PaymentsWrite = "payments:write";
-    public const string PaymentsApprove = "payments:approve";
-    public const string BeneficiariesRead = "beneficiaries:read";
-    public const string BeneficiariesWrite = "beneficiaries:write";
-    public const string BeneficiariesApprove = "beneficiaries:approve";
-    public const string AccountsRead = "accounts:read";
-    public const string AdminApiKeys = "admin:apikeys";
-    public const string AdminAudit = "admin:audit";
-    public const string PlatformKillSwitch = "platform:killswitch";
-    public const string PlatformReconciliation = "platform:reconciliation";
+    public const string ComercioRead = "comercio:read";
+    public const string ProductosRead = "productos:read";
+    public const string ProductosWrite = "productos:write";
+    public const string VentasRead = "ventas:read";
+    public const string VentasWrite = "ventas:write";
+    public const string PagosRead = "pagos:read";
+    public const string PagosWrite = "pagos:write";
+    public const string FacturacionEmitir = "facturacion:emitir";
+    public const string CasosRead = "casos:read";
+    public const string CasosWrite = "casos:write";
+    public const string SyncOffline = "sync:offline";
 
-    public static readonly string[] All =
+    public static readonly string[] Loopa =
     [
-        PaymentsRead, PaymentsWrite, PaymentsApprove, BeneficiariesRead, BeneficiariesWrite, BeneficiariesApprove,
-        AccountsRead, AdminApiKeys, AdminAudit, PlatformKillSwitch, PlatformReconciliation,
+        ComercioRead, ProductosRead, ProductosWrite, VentasRead, VentasWrite, PagosRead, PagosWrite, FacturacionEmitir,
+        CasosRead, CasosWrite, SyncOffline,
     ];
 }

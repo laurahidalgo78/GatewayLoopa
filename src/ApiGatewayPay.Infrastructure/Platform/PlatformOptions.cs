@@ -14,6 +14,4 @@ public sealed class PlatformOptions
     public PlatformEnvironment Environment { get; set; } = PlatformEnvironment.Sandbox;
 
     public string SecretPrefix => Environment == PlatformEnvironment.Production ? "production/" : "sandbox/";
-
-    public string ApiKeyPrefix => Environment == PlatformEnvironment.Production ? "agp_live_" : "agp_test_";
 }

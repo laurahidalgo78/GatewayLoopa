@@ -5,37 +5,37 @@
 | Rol | Responsabilidad |
 |---|---|
 | Líder del incidente | Decide, coordina y comunica; abre el registro del incidente |
-| Operador de plataforma (`platform:killswitch`) | Ejecuta el kill switch y las rotaciones |
-| Enlace con el banco | Canal 24/7 acordado contractualmente |
-| Cumplimiento / datos | Evalúa notificaciones (SFC, SIC, titulares; GDPR 72 h si aplica) |
+| Operador de plataforma | Cambia la configuración del despliegue y ejecuta las rotaciones |
+| Enlace con proveedores | Canal acordado con el hosting de SuiteCRM, Openpay y el proveedor DIAN |
+| Cumplimiento / datos | Evalúa notificaciones (SIC, titulares) |
 
 ## Severidades
 
 | Sev | Ejemplos | Acción inicial |
 |---|---|---|
-| **1** | Pagos no autorizados; credenciales del banco o clave de firma filtradas; discrepancia `missing_internally`; libro con `valid=false` | **Kill switch inmediato** |
-| 2 | Webhooks con firma inválida en masa; reutilización de refresh tokens; banco con respuestas inconsistentes | Evaluar kill switch; contener |
-| 3 | Circuit breaker abierto; certificado por vencer; pagos atascados | Seguimiento en horario laboral |
+| **1** | Credenciales de SuiteCRM o clave de firma del gateway filtradas; ventas marcadas pagadas sin pago; acceso a datos de otro comercio | Contener de inmediato (sección 1) |
+| 2 | Webhooks con firma inválida en masa; reutilización de refresh tokens; pagos que no se pueden aplicar | Evaluar contención; investigar |
+| 3 | Circuit breaker abierto hacia SuiteCRM; certificado por vencer; ventas en revisión manual | Seguimiento en horario laboral |
 
-## <a id="kill-switch"></a>1. Contener: kill switch
+## 1. Contener
 
-Opción A (con MFA, auditada y propagada a todas las instancias en ≤ 2 s):
-```bash
-curl -X POST https://api.tu-dominio.com/v1/admin/kill-switch \
-  -H "Authorization: Bearer $TOKEN_OPERADOR_CON_MFA" -H "Content-Type: application/json" \
-  -d '{"active": true, "reason": "INC-123 sospecha de credenciales filtradas"}'
-```
-Opción B (si el IdP o la API no responden): `Bank__KillSwitch=true` en el despliegue y reinicio. No depende de la base de datos.
+Cada palanca es un cambio de configuración del despliegue y aplica al reiniciar las instancias:
 
-Efecto: se rechazan pagos y aprobaciones nuevos (503 `bank_connection_disabled`), los workers no envían ni consultan al banco (los trabajos esperan) y `/ready` reporta `Degraded`. Los webhooks se siguen guardando en la inbox, pero no se confían: su efecto pasa por una consulta al banco, que también está suspendida.
+| Situación | Palanca | Efecto |
+|---|---|---|
+| Webhooks de la pasarela sospechosos | `Features__Webhooks=false` | `POST /api/v1/webhooks/openpay` responde 503; la pasarela reintenta cuando se reactive |
+| Problema con la pasarela | `Loopa__Payments__Adapter=None` | No se generan cobros QR; las ventas manuales siguen funcionando |
+| Problema con el proveedor DIAN | `Loopa__Invoicing__Adapter=None` | No se emiten facturas; los números reservados no se pierden |
+| Sesiones comprometidas | Rotar `auth/loopa-signing-key` | Invalida **todos** los access tokens; los usuarios deben volver a iniciar sesión |
+| Credenciales de SuiteCRM comprometidas | Rotar los secretos de los clientes OAuth2 en SuiteCRM (sección 3) | El gateway deja de poder hablar con SuiteCRM hasta actualizar los secretos |
 
 ## 2. Investigar
 
-1. `GET /v1/admin/ledger/verify` (por tenant): integridad del libro.
-2. Consulta del libro por correlationId, actor, IP y rango de tiempo (tabla `ledger_entries`).
-3. Conciliación manual del día: `POST /v1/admin/reconciliation/runs {"date": "AAAA-MM-DD"}`.
-4. Métricas `agp_auth_failures_total`, `agp_webhooks_rejected_total`, `agp_alerts_total{code=...}` y logs del SIEM por correlationId.
-5. Trabajos en dead-letter: `SELECT * FROM jobs WHERE Status = 'Dead'`.
+1. Logs del SIEM por correlationId, usuario (`sub`), comercio (`tid`) e IP.
+2. Métricas `agp_auth_failures_total`, `agp_webhooks_rejected_total` y `agp_alerts_total{code=...}`.
+3. Bandeja de webhooks (se conserva `Redis__RetentionDays`): `redis-cli --scan --pattern "agp:webhook:*"` y `HGETALL` de cada clave. Revisar las que no tienen `result` (sin procesar) o tienen uno distinto de `sale_paid` y `already_paid` (no aplicados).
+4. Trabajos en dead-letter: `redis-cli ZRANGE agp:jobs:dead 0 -1` y `HGETALL agp:job:<id>` (tipo, intentos y `lastError`).
+5. Historial de auditoría de SuiteCRM de los registros afectados (quién y cuándo).
 
 ## 3. Rotación de credenciales de emergencia
 
@@ -43,30 +43,35 @@ Los secretos se cachean un máximo de `Secrets__CacheSeconds` (300 s por defecto
 
 | Credencial comprometida | Pasos |
 |---|---|
-| **Certificado mTLS del banco** | 1) Kill switch. 2) Pedir al banco la revocación. 3) Generar CSR nuevo (clave nueva), obtener el certificado y subir `bank/mtls-client-pfx` (+ password). 4) Reiniciar o esperar al `CertificateMonitor` (≤ 30 min). 5) Desactivar el kill switch. |
-| **Clave de firma (JWS/HMAC) hacia el banco** | Kill switch → generar clave nueva (idealmente en HSM/Vault Transit) → registrar el nuevo `kid` en el banco → actualizar `bank/signing-private-key` y `Bank__Real__Signing__KeyId` → pedir al banco que revoque el `kid` anterior. |
-| **Client secret OAuth2 del banco** | Rotar en el portal del banco → actualizar `bank/oauth-client-secret` → reiniciar (el token cacheado caduca solo). |
-| **Secreto de webhooks** | Coordinar con el banco → actualizar `bank/webhook-secret`. Durante la ventana habrá rechazos (`agp_webhooks_rejected_total`): no se pierde nada, porque las consultas de estado siguen resolviendo los pagos. |
-| **API key de un cliente** | `DELETE /v1/admin/api-keys/{id}` (efecto inmediato) → emitir una nueva. |
-| **Pepper de API keys** (`auth/api-key-pepper`) | Invalida **todas** las API keys: rotar y re-emitir a todos los clientes. |
-| **Clave de cifrado de campos** | Crear `crypto/field-key-v{n+1}` → `Crypto__ActiveKeyVersion=n+1` → re-cifrar beneficiarios con un job de mantenimiento → retirar la versión anterior. |
-| **Clave HMAC del libro** | No se "rota" sobre el pasado: conservar la clave anterior para verificar el histórico (archivar la cadena hasta el corte) e iniciar una época nueva. Requiere un cambio planificado (versión de clave por entrada). |
-| **Cuenta de usuario / IdP** | Revocar sesiones y refresh tokens en el IdP, forzar el re-enrolamiento de MFA y revisar en el libro las aprobaciones de ese usuario. |
-| **Cadena de conexión de la BD** | Rotar la contraseña (o pasar a identidad administrada) → actualizar `db/connection-string` → reiniciar. |
+| **Secretos de los clientes OAuth2 de SuiteCRM** | Regenerar en SuiteCRM → actualizar `suitecrm/service-client-secret` y/o `suitecrm/user-client-secret` → reiniciar. Las sesiones de usuario existentes deben iniciar sesión de nuevo. |
+| **Clave de firma del JWT** (`auth/loopa-signing-key`) | Generar una nueva clave EC P-256 → actualizar el secreto → reiniciar. Todos los tokens anteriores dejan de valer. |
+| **Clave del paquete offline** (`loopa/offline-bundle-signing-key`) | Generar una nueva → actualizar el secreto → publicar versiones de la app con la nueva clave pública embebida. Coordinar con el equipo de las apps. |
+| **Secreto del webhook** (`openpay/webhook-secret`) | Coordinar con Openpay → actualizar el secreto. Durante la ventana habrá rechazos (`agp_webhooks_rejected_total`); el polling de estado de la app sigue funcionando. |
+| **Secreto de los avisos de facturación** (`invoicing/webhook-secret`) | Coordinar con el proveedor DIAN → actualizar el secreto. Durante la ventana las facturas que tarden quedan en `Procesando`; un nuevo `POST .../facturar-electronica` las consulta con el mismo número. |
+| **Clave de cifrado de campos** | Crear `crypto/field-key-v{n+1}` → `Crypto__ActiveKeyVersion=n+1`. Las sesiones nuevas usan la clave nueva y las viejas expiran solas (máximo `Auth__Loopa__SessionHours`). |
+| **Cuenta de un usuario** | Desactivarla o cambiar su contraseña en SuiteCRM. Su sesión en el gateway deja de renovarse cuando SuiteCRM rechace el token. |
+| **Contraseña de Redis** | Rotar la contraseña del usuario ACL en Redis → actualizar `redis/connection-string` → reiniciar. |
 
-## <a id="discrepancias-de-conciliacion"></a>4. Discrepancias de conciliación
+## <a id="venta-incompleta"></a>4. Venta incompleta en SuiteCRM (`loopa_sale_needs_review`)
 
-| Tipo | Significado | Acción |
+Una venta quedó a medias y su anulación automática también falló. La alerta indica el comercio y la venta.
+
+1. Revisar en SuiteCRM la venta, sus ítems y su Ingreso en `LP_Pagos`.
+2. Completarla o anularla a mano según lo que realmente pasó en caja.
+3. Liberar la clave en Redis (`redis-cli DEL agp:sale-request:<comercio>:<Idempotency-Key>`) solo si la venta se anuló y la app debe reintentarla.
+
+## <a id="pago-no-aplicado"></a>5. Pago no aplicado (`loopa_payment_*`)
+
+| Código | Significado | Acción |
 |---|---|---|
-| `missing_internally` (crítica) | El banco tiene un débito que no originamos | **Sev 1**: kill switch, contactar al banco, revisar credenciales |
-| `settled_but_failed` (crítica) | Salió el dinero de un pago marcado como fallido | Corregir el estado con un procedimiento manual auditado; avisar al backend |
-| `amount_mismatch` / `duplicate_in_bank` (crítica) | Monto distinto o doble débito | Sev 1 con el banco; iniciar reverso |
-| `missing_in_bank` (alta) | Confirmado internamente sin reflejo en el extracto | Verificar con el banco (puede ser un corte de día) |
-| `settled_pending_confirmation` (media) | El banco liquidó y aún no lo registramos | Se resuelve solo (la conciliación programa una consulta) |
+| `loopa_payment_without_sale` | Openpay confirmó un cobro que no corresponde a ninguna venta | Verificar con Openpay; posible reverso |
+| `loopa_payment_on_voided_sale` | Llegó el pago de una venta anulada o fallida | Decidir con el comercio: reactivar la venta o reversar el cobro |
+| `loopa_payment_amount_mismatch` | El monto pagado no coincide con el total | Revisar con Openpay y el comercio; no se aplicó el pago |
+| `loopa_invoice_without_record` | El proveedor de facturación avisó sobre una transacción que no corresponde a ninguna factura (o a más de una) | Verificar con el proveedor el número y el comercio; no se cambió ninguna factura |
 
-## 5. Recuperar y cerrar
+## 6. Recuperar y cerrar
 
-1. Verificar que no queden pagos en `Unknown`/`Sent` sin resolver ni trabajos en dead-letter.
-2. Desactivar el kill switch (queda auditado) y vigilar métricas durante 1 h.
-3. Postmortem sin culpables en ≤ 5 días hábiles: causa raíz, cronología desde el libro y acciones preventivas.
+1. Verificar que no queden webhooks sin procesar ni trabajos en dead-letter.
+2. Revertir las palancas de contención y vigilar métricas durante 1 h.
+3. Postmortem sin culpables en ≤ 5 días hábiles: causa raíz, cronología y acciones preventivas.
 4. Notificaciones regulatorias o a titulares en los plazos que defina cumplimiento.

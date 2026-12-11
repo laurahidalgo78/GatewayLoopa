@@ -18,7 +18,7 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
     <Deterministic>true</Deterministic>
-    <!-- Microsoft.Data.SqlClient necesita ICU: no usar modo invariante (la imagen runtime incluye ICU). -->
+    <!-- Globalización completa (ICU): la imagen runtime la incluye. -->
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
 </Project>

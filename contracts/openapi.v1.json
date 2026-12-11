@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "ApiGatewayPay",
-    "description": "API segura de pagos y conexión bancaria. Errores en formato RFC 9457 (application/problem+json).",
+    "description": "API Gateway de Loopa sobre SuiteCRM (documento técnico §6). Errores en formato RFC 9457 (application/problem+json).",
     "version": "v1"
   },
   "servers": [
@@ -11,14 +11,232 @@
     }
   ],
   "paths": {
-    "/v1/webhooks/bank/{provider}": {
+    "/api/v1/eventos": {
+      "get": {
+        "tags": [
+          "Loopa · Tiempo real"
+        ],
+        "summary": "Avisos en tiempo real del comercio (Server-Sent Events): venta pagada y factura actualizada",
+        "description": "Conexión abierta con el access token en Authorization (en el navegador, con un cliente SSE basado en fetch: EventSource\nno envía cabeceras). Cada aviso llega como `event: <tipo>` y `data: <JSON en una línea>` con id, tipo y fecha, más:\n- `venta.pagada`: ventaId, codigo, estado (\"pagado\") y totalMinor (pantalla de \"Pago Exitoso\").\n- `factura.actualizada`: ventaId, facturaId, numero, estado (\"aceptada\" o \"rechazada\") y, si se rechazó, mensajes.\nLas líneas que empiezan por \":\" son keepalive. La conexión se cierra al vencer el access token o la duración máxima:\nla app reconecta con un token vigente. Lo ocurrido mientras no estaba conectada se consulta con\nGET /api/v1/ventas/{id}/estado (polling de respaldo). Máximo 3 conexiones por sesión (429 too_many_connections).",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
       "post": {
         "tags": [
-          "Webhooks"
+          "Loopa · Autenticación"
         ],
+        "summary": "Inicia sesión con el usuario de SuiteCRM; devuelve el JWT del gateway (user_id, rol, comercio y grupo de seguridad)",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoopaLoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/refresh": {
+      "post": {
+        "tags": [
+          "Loopa · Autenticación"
+        ],
+        "summary": "Renueva el JWT; el refresh token se rota en cada uso",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoopaRefreshRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "Loopa · Autenticación"
+        ],
+        "summary": "Cierra la sesión: revoca los refresh tokens y descarta los tokens de SuiteCRM",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoopaRefreshRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/comercio/parametrizacion": {
+      "get": {
+        "tags": [
+          "Loopa · Comercio"
+        ],
+        "summary": "Feature flags del comercio: catálogo activo, modo de ventas, credenciales públicas y plan",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/comercio/offline-bundle": {
+      "get": {
+        "tags": [
+          "Loopa · Comercio"
+        ],
+        "summary": "Paquete offline (parámetros, plantilla EMVCo y catálogo) firmado y cifrado para la clave pública de X-Device-Key",
         "parameters": [
           {
-            "name": "provider",
+            "name": "X-Device-Key",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/productos": {
+      "get": {
+        "tags": [
+          "Loopa · Productos"
+        ],
+        "summary": "Productos del comercio (paginado; filtro opcional por activo)",
+        "parameters": [
+          {
+            "name": "pagina",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "limite",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "activo",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Loopa · Productos"
+        ],
+        "summary": "Crea un producto en el catálogo del comercio",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductoRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/productos/{id}": {
+      "put": {
+        "tags": [
+          "Loopa · Productos"
+        ],
+        "summary": "Reemplaza un producto del comercio (para retirarlo: activo = false)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductoRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/public/v1/perfil/{slug}": {
+      "get": {
+        "tags": [
+          "Loopa · Público"
+        ],
+        "summary": "Micrositio público del comercio (sin autenticación)",
+        "parameters": [
+          {
+            "name": "slug",
             "in": "path",
             "required": true,
             "schema": {
@@ -33,12 +251,62 @@
         }
       }
     },
-    "/v1/payments": {
+    "/api/v1/ventas": {
+      "get": {
+        "tags": [
+          "Loopa · Ventas"
+        ],
+        "summary": "Ventas del comercio, las más recientes primero (paginado; filtros opcionales por estado, tipoPago y codigo)",
+        "parameters": [
+          {
+            "name": "estado",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tipoPago",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "codigo",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pagina",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "limite",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
       "post": {
         "tags": [
-          "Payments"
+          "Loopa · Ventas"
         ],
-        "summary": "Crea un pago (requiere Idempotency-Key)",
+        "summary": "Registra una venta: manual (nace pagada con su ingreso) o QR Bre-B (pendiente, con el QR de cobro). Requiere Idempotency-Key",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -52,7 +320,61 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreatePaymentRequest"
+                "$ref": "#/components/schemas/VentaRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/ventas/{id}": {
+      "get": {
+        "tags": [
+          "Loopa · Ventas"
+        ],
+        "summary": "Detalle de una venta del comercio con sus ítems",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Loopa · Ventas"
+        ],
+        "summary": "Cambia el código o el estado de pago de una venta (una venta QR Bre-B solo pasa a pagada con la confirmación de la pasarela)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VentaPatchRequest"
               }
             }
           },
@@ -64,20 +386,116 @@
           }
         }
       },
-      "get": {
+      "delete": {
         "tags": [
-          "Payments"
+          "Loopa · Ventas"
         ],
+        "summary": "Elimina una venta del comercio (SuiteCRM la marca como eliminada; sus ítems e ingresos se conservan)",
         "parameters": [
           {
-            "name": "status",
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/ventas/{id}/estado": {
+      "get": {
+        "tags": [
+          "Loopa · Ventas"
+        ],
+        "summary": "Estado de pago de una venta (polling de respaldo de la confirmación)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/ventas/{id}/facturar-electronica": {
+      "post": {
+        "tags": [
+          "Loopa · Ventas"
+        ],
+        "summary": "Emite la factura electrónica DIAN de una venta pagada y devuelve CUFE y PDF",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FacturaRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/pagos": {
+      "get": {
+        "tags": [
+          "Loopa · Tesorería"
+        ],
+        "summary": "Movimientos del comercio (ingresos, egresos, transferencias de pasarela)",
+        "parameters": [
+          {
+            "name": "tipo",
             "in": "query",
             "schema": {
-              "$ref": "#/components/schemas/PaymentStatus"
+              "type": "string"
             }
           },
           {
-            "name": "limit",
+            "name": "desde",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "hasta",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "pagina",
             "in": "query",
             "schema": {
               "type": "integer",
@@ -85,452 +503,145 @@
             }
           },
           {
-            "name": "cursor",
+            "name": "limite",
             "in": "query",
             "schema": {
-              "type": "string"
+              "type": "integer",
+              "format": "int32"
             }
           }
         ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/v1/payments/{id}": {
-      "get": {
-        "tags": [
-          "Payments"
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/v1/payments/{id}/approve": {
-      "post": {
-        "tags": [
-          "Payments"
-        ],
-        "summary": "Aprueba un pago pendiente (maker-checker + MFA reciente)",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/v1/payments/{id}/reject": {
-      "post": {
-        "tags": [
-          "Payments"
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RejectPaymentRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/v1/beneficiaries": {
-      "post": {
-        "tags": [
-          "Beneficiaries"
-        ],
-        "summary": "Registra una cuenta destino en la lista blanca (MFA reciente)",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RegisterBeneficiaryRequest"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "200": {
             "description": "OK"
           }
         }
       },
-      "get": {
-        "tags": [
-          "Beneficiaries"
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/v1/beneficiaries/{id}/approve": {
       "post": {
         "tags": [
-          "Beneficiaries"
+          "Loopa · Tesorería"
         ],
+        "summary": "Registra un egreso o una transferencia de pasarela (requiere Idempotency-Key)",
         "parameters": [
           {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/v1/accounts": {
-      "get": {
-        "tags": [
-          "Accounts"
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/v1/accounts/{accountRef}/balance": {
-      "get": {
-        "tags": [
-          "Accounts"
-        ],
-        "parameters": [
-          {
-            "name": "accountRef",
-            "in": "path",
-            "required": true,
+            "name": "Idempotency-Key",
+            "in": "header",
             "schema": {
               "type": "string"
             }
           }
         ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/v1/accounts/{accountRef}/movements": {
-      "get": {
-        "tags": [
-          "Accounts"
-        ],
-        "parameters": [
-          {
-            "name": "accountRef",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "from",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "date"
-            }
-          },
-          {
-            "name": "to",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "date"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/v1/admin/kill-switch": {
-      "get": {
-        "tags": [
-          "Admin"
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/KillSwitchState"
-                }
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PagoRequest"
               }
             }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/webhooks/openpay": {
+      "post": {
+        "tags": [
+          "Loopa · Webhooks"
+        ],
+        "summary": "Receptor de notificaciones de la pasarela; el pago se confirma consultando la pasarela, no con el webhook",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/webhooks/facturacion": {
+      "post": {
+        "tags": [
+          "Loopa · Webhooks"
+        ],
+        "summary": "Receptor de avisos del proveedor de facturación electrónica; el resultado de la DIAN se confirma consultando al proveedor",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/sync/offline-batch": {
+      "post": {
+        "tags": [
+          "Loopa · Sincronización"
+        ],
+        "summary": "Sincroniza en lote las ventas hechas sin conexión, idempotente por uuidOffline; devuelve un resultado por venta",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfflineBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/casos": {
+      "get": {
+        "tags": [
+          "Loopa · Soporte"
+        ],
+        "summary": "Casos de soporte del comercio, los más recientes primero (paginado)",
+        "parameters": [
+          {
+            "name": "pagina",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "limite",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
           }
         }
       },
       "post": {
         "tags": [
-          "Admin"
+          "Loopa · Soporte"
         ],
-        "summary": "Activa/desactiva de inmediato la conexión bancaria (incidentes)",
+        "summary": "Crea un caso de soporte para el equipo de Loopa",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/KillSwitchRequest"
+                "$ref": "#/components/schemas/CasoRequest"
               }
             }
           },
           "required": true
         },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/KillSwitchState"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/admin/api-keys": {
-      "post": {
-        "tags": [
-          "Admin"
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateApiKeyRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CreatedApiKey"
-                }
-              }
-            }
-          }
-        }
-      },
-      "get": {
-        "tags": [
-          "Admin"
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ApiKeySummary"
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/admin/api-keys/{id}": {
-      "delete": {
-        "tags": [
-          "Admin"
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "No Content"
-          }
-        }
-      }
-    },
-    "/v1/admin/reconciliation/runs": {
-      "post": {
-        "tags": [
-          "Admin"
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ReconciliationRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ReconciliationReport"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/admin/reconciliation/runs/{id}": {
-      "get": {
-        "tags": [
-          "Admin"
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/v1/admin/ledger/verify": {
-      "get": {
-        "tags": [
-          "Admin"
-        ],
-        "parameters": [
-          {
-            "name": "aggregateType",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "aggregateId",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LedgerVerification"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/auth/token": {
-      "post": {
-        "tags": [
-          "Auth (solo desarrollo)"
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/v1/auth/revoke": {
-      "post": {
-        "tags": [
-          "Auth (solo desarrollo)"
-        ],
         "responses": {
           "200": {
             "description": "OK"
@@ -541,407 +652,498 @@
   },
   "components": {
     "schemas": {
-      "AccountType": {
-        "enum": [
-          "savings",
-          "checking",
-          "electronic",
-          null
-        ]
-      },
-      "ApiKeySummary": {
+      "CasoRequest": {
         "required": [
-          "keyId",
-          "name",
-          "scopes",
-          "createdAt",
-          "expiresAt",
-          "revokedAt",
-          "lastUsedAt"
+          "asunto",
+          "descripcion"
         ],
         "type": "object",
         "properties": {
-          "keyId": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "scopes": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "expiresAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "revokedAt": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "format": "date-time"
-          },
-          "lastUsedAt": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "format": "date-time"
-          }
-        },
-        "additionalProperties": false
-      },
-      "CreateApiKeyRequest": {
-        "required": [
-          "name",
-          "scopes"
-        ],
-        "type": "object",
-        "properties": {
-          "name": {
-            "maxLength": 64,
+          "asunto": {
+            "maxLength": 255,
             "minLength": 3,
-            "pattern": "^[\\p{L}\\p{N} .,:;'\\-_/#()]+$",
+            "pattern": "^[^\\p{C}<>]+$",
             "type": "string"
           },
-          "scopes": {
-            "maxItems": 10,
-            "minItems": 1,
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "expiresInDays": {
-            "maximum": 365,
-            "minimum": 1,
-            "type": "integer",
-            "format": "int32"
-          }
-        },
-        "additionalProperties": false
-      },
-      "CreatedApiKey": {
-        "required": [
-          "keyId",
-          "key",
-          "scopes",
-          "expiresAt"
-        ],
-        "type": "object",
-        "properties": {
-          "keyId": {
+          "descripcion": {
+            "maxLength": 4000,
+            "minLength": 3,
+            "pattern": "^(?:[^\\p{C}<>]|[\\r\\n\\t])+$",
             "type": "string"
           },
-          "key": {
-            "type": "string"
-          },
-          "scopes": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "expiresAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "additionalProperties": false
-      },
-      "CreatePaymentRequest": {
-        "required": [
-          "beneficiaryId",
-          "currency",
-          "reference"
-        ],
-        "type": "object",
-        "properties": {
-          "beneficiaryId": {
+          "prioridad": {
+            "pattern": "^(alta|media|baja)$",
             "type": [
               "null",
               "string"
-            ],
-            "format": "uuid"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "FacturaRequest": {
+        "required": [
+          "tipoIdentificacion",
+          "numeroIdentificacion",
+          "nombre",
+          "correo",
+          "regimen"
+        ],
+        "type": "object",
+        "properties": {
+          "tipoIdentificacion": {
+            "pattern": "^(NIT|CC|CE|PEP|PPT)$",
+            "type": "string"
           },
-          "amountMinor": {
+          "numeroIdentificacion": {
+            "pattern": "^[0-9A-Za-z]{3,20}$",
+            "type": "string"
+          },
+          "digitoVerificacion": {
+            "pattern": "^[0-9]$",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "nombre": {
+            "maxLength": 200,
+            "minLength": 2,
+            "pattern": "^[^\\p{C}<>]+$",
+            "type": "string"
+          },
+          "correo": {
+            "maxLength": 254,
+            "minLength": 0,
+            "type": "string"
+          },
+          "regimen": {
+            "pattern": "^(no_responsable_iva|responsable_iva|regimen_simple|gran_contribuyente)$",
+            "type": "string"
+          },
+          "telefono": {
+            "pattern": "^\\+?[0-9]{7,15}$",
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "LoopaLoginRequest": {
+        "required": [
+          "username",
+          "password",
+          "comercio_id"
+        ],
+        "type": "object",
+        "properties": {
+          "username": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "comercio_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LoopaRefreshRequest": {
+        "required": [
+          "refresh_token"
+        ],
+        "type": "object",
+        "properties": {
+          "refresh_token": {
+            "maxLength": 200,
+            "minLength": 20,
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "OfflineBatchRequest": {
+        "required": [
+          "ventas"
+        ],
+        "type": "object",
+        "properties": {
+          "ventas": {
+            "maxItems": 100,
+            "minItems": 1,
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/VentaOfflineRequest"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "PagoRequest": {
+        "required": [
+          "tipo",
+          "medioPago",
+          "montoMinor",
+          "concepto"
+        ],
+        "type": "object",
+        "properties": {
+          "tipo": {
+            "pattern": "^(egreso|transferencia_pasarela)$",
+            "type": "string"
+          },
+          "medioPago": {
+            "pattern": "^(qr_breb|nequi|daviplata|efectivo|transferencia)$",
+            "type": "string"
+          },
+          "montoMinor": {
             "maximum": 99999999999999,
             "minimum": 1,
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "comisionMinor": {
+            "maximum": 99999999999999,
+            "minimum": 0,
             "type": "integer",
             "format": "int64"
           },
-          "currency": {
-            "pattern": "^[A-Z]{3}$",
+          "concepto": {
+            "maxLength": 500,
+            "minLength": 3,
+            "pattern": "^[^\\p{C}<>]+$",
             "type": "string"
           },
-          "reference": {
-            "maxLength": 140,
+          "referenciaExterna": {
+            "maxLength": 100,
+            "minLength": 0,
+            "pattern": "^[^\\p{C}<>]+$",
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "fecha": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProductoRequest": {
+        "required": [
+          "nombre",
+          "tipo",
+          "precioMinor"
+        ],
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "maxLength": 150,
             "minLength": 1,
-            "pattern": "^[\\p{L}\\p{N} .,:;'\\-_/#()]+$",
+            "pattern": "^[^\\p{C}<>]+$",
             "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
-      "DiscrepancySeverity": {
-        "enum": [
-          "low",
-          "medium",
-          "high",
-          "critical"
-        ]
-      },
-      "KillSwitchRequest": {
-        "required": [
-          "active",
-          "reason"
-        ],
-        "type": "object",
-        "properties": {
-          "active": {
+          },
+          "sku": {
+            "maxLength": 50,
+            "minLength": 0,
+            "pattern": "^[^\\p{C}<>]+$",
             "type": [
               "null",
-              "boolean"
+              "string"
             ]
           },
-          "reason": {
-            "maxLength": 200,
-            "minLength": 5,
-            "pattern": "^[\\p{L}\\p{N} .,:;'\\-_/#()]+$",
+          "tipo": {
+            "pattern": "^(bien|servicio)$",
             "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
-      "KillSwitchState": {
-        "required": [
-          "active",
-          "reason",
-          "changedBy",
-          "changedAt",
-          "fromConfiguration"
-        ],
-        "type": "object",
-        "properties": {
-          "active": {
+          },
+          "precioMinor": {
+            "maximum": 99999999999999,
+            "minimum": 0,
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "costoMinor": {
+            "maximum": 99999999999999,
+            "minimum": 0,
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "porcentajeIva": {
+            "maximum": 100,
+            "minimum": 0,
+            "type": "number",
+            "format": "double"
+          },
+          "stock": {
+            "maximum": 999999999,
+            "minimum": 0,
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "controlaStock": {
             "type": "boolean"
           },
-          "reason": {
+          "activo": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "VentaItemRequest": {
+        "required": [
+          "productoId",
+          "cantidad"
+        ],
+        "type": "object",
+        "properties": {
+          "productoId": {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "type": "string"
+          },
+          "cantidad": {
+            "maximum": 10000,
+            "minimum": 0.001,
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          }
+        },
+        "additionalProperties": false
+      },
+      "VentaOfflineItemRequest": {
+        "required": [
+          "productoId",
+          "cantidad",
+          "precioUnitarioMinor"
+        ],
+        "type": "object",
+        "properties": {
+          "productoId": {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "type": "string"
+          },
+          "descripcion": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\p{C}<>]+$",
             "type": [
               "null",
               "string"
             ]
           },
-          "changedBy": {
+          "cantidad": {
+            "maximum": 10000,
+            "minimum": 0.001,
             "type": [
               "null",
-              "string"
-            ]
+              "number"
+            ],
+            "format": "double"
           },
-          "changedAt": {
+          "precioUnitarioMinor": {
+            "maximum": 99999999999999,
+            "minimum": 0,
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "porcentajeIva": {
+            "maximum": 100,
+            "minimum": 0,
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false
+      },
+      "VentaOfflineRequest": {
+        "required": [
+          "uuidOffline",
+          "fechaCreacionDispositivo",
+          "tipoPago",
+          "montoCobradoMinor"
+        ],
+        "type": "object",
+        "properties": {
+          "uuidOffline": {
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+            "type": "string"
+          },
+          "fechaCreacionDispositivo": {
             "type": [
               "null",
               "string"
             ],
             "format": "date-time"
           },
-          "fromConfiguration": {
-            "type": "boolean"
-          }
-        },
-        "additionalProperties": false
-      },
-      "LedgerVerification": {
-        "required": [
-          "valid",
-          "aggregatesChecked",
-          "entriesChecked",
-          "firstProblem"
-        ],
-        "type": "object",
-        "properties": {
-          "valid": {
-            "type": "boolean"
-          },
-          "aggregatesChecked": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "entriesChecked": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "firstProblem": {
-            "type": [
-              "null",
-              "string"
-            ]
-          }
-        },
-        "additionalProperties": false
-      },
-      "PaymentStatus": {
-        "enum": [
-          "created",
-          "pending_approval",
-          "approved",
-          "rejected",
-          "sent",
-          "unknown",
-          "confirmed",
-          "failed",
-          "reversed",
-          null
-        ]
-      },
-      "ReconciliationDiscrepancy": {
-        "required": [
-          "type",
-          "severity",
-          "endToEndId",
-          "paymentId",
-          "detail"
-        ],
-        "type": "object",
-        "properties": {
-          "type": {
+          "tipoPago": {
+            "pattern": "^(efectivo|nequi|daviplata|transferencia)$",
             "type": "string"
           },
-          "severity": {
-            "$ref": "#/components/schemas/DiscrepancySeverity"
-          },
-          "endToEndId": {
+          "items": {
+            "maxItems": 100,
             "type": [
               "null",
-              "string"
-            ]
-          },
-          "paymentId": {
-            "type": [
-              "null",
-              "string"
+              "array"
             ],
-            "format": "uuid"
-          },
-          "detail": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
-      "ReconciliationReport": {
-        "required": [
-          "id",
-          "date",
-          "startedAt",
-          "finishedAt",
-          "internalCount",
-          "bankCount",
-          "discrepancies"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "date": {
-            "type": "string",
-            "format": "date"
-          },
-          "startedAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "finishedAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "internalCount": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "bankCount": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "discrepancies": {
-            "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ReconciliationDiscrepancy"
+              "$ref": "#/components/schemas/VentaOfflineItemRequest"
             }
-          }
-        },
-        "additionalProperties": false
-      },
-      "ReconciliationRequest": {
-        "required": [
-          "date"
-        ],
-        "type": "object",
-        "properties": {
-          "date": {
+          },
+          "montoMinor": {
+            "maximum": 99999999999999,
+            "minimum": 1,
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "descuentoMinor": {
+            "maximum": 99999999999999,
+            "minimum": 0,
+            "type": "integer",
+            "format": "int64"
+          },
+          "propinaMinor": {
+            "maximum": 99999999999999,
+            "minimum": 0,
+            "type": "integer",
+            "format": "int64"
+          },
+          "montoCobradoMinor": {
+            "maximum": 99999999999999,
+            "minimum": 1,
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "qrBloqueado": {
+            "type": "boolean"
+          },
+          "comprobanteUrl": {
+            "maxLength": 2048,
+            "minLength": 0,
             "type": [
               "null",
               "string"
-            ],
-            "format": "date"
+            ]
           }
         },
         "additionalProperties": false
       },
-      "RegisterBeneficiaryRequest": {
-        "required": [
-          "displayName",
-          "bankCode",
-          "accountType",
-          "accountNumber"
-        ],
+      "VentaPatchRequest": {
         "type": "object",
         "properties": {
-          "displayName": {
-            "maxLength": 140,
-            "minLength": 2,
-            "pattern": "^[\\p{L}\\p{N} .,:;'\\-_/#()]+$",
-            "type": "string"
-          },
-          "bankCode": {
-            "pattern": "^[0-9A-Z]{3,11}$",
-            "type": "string"
-          },
-          "accountType": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/AccountType"
-              }
+          "codigo": {
+            "maxLength": 150,
+            "minLength": 3,
+            "pattern": "^[^\\p{C}<>]+$",
+            "type": [
+              "null",
+              "string"
             ]
           },
-          "accountNumber": {
-            "pattern": "^[0-9]{6,20}$",
-            "type": "string"
+          "estado": {
+            "pattern": "^(pendiente|pagado|fallido|expirado|anulado)$",
+            "type": [
+              "null",
+              "string"
+            ]
           }
         },
         "additionalProperties": false
       },
-      "RejectPaymentRequest": {
+      "VentaRequest": {
         "required": [
-          "reasonCode"
+          "tipoPago"
         ],
         "type": "object",
         "properties": {
-          "reasonCode": {
-            "pattern": "^[a-z_]{3,32}$",
+          "tipoPago": {
+            "pattern": "^(qr_breb|nequi|daviplata|efectivo|transferencia)$",
             "type": "string"
+          },
+          "items": {
+            "maxItems": 100,
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/VentaItemRequest"
+            }
+          },
+          "montoMinor": {
+            "maximum": 99999999999999,
+            "minimum": 1,
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "descuentoMinor": {
+            "maximum": 99999999999999,
+            "minimum": 0,
+            "type": "integer",
+            "format": "int64"
+          },
+          "propinaMinor": {
+            "maximum": 99999999999999,
+            "minimum": 0,
+            "type": "integer",
+            "format": "int64"
+          },
+          "efectivoRecibidoMinor": {
+            "maximum": 99999999999999,
+            "minimum": 1,
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "comprobanteUrl": {
+            "maxLength": 2048,
+            "minLength": 0,
+            "type": [
+              "null",
+              "string"
+            ]
           }
         },
         "additionalProperties": false
@@ -950,44 +1152,47 @@
     "securitySchemes": {
       "Bearer": {
         "type": "http",
-        "description": "Access token OAuth2/OIDC (vida corta).",
+        "description": "Access token de POST /api/v1/auth/login (vida corta).",
         "scheme": "bearer",
         "bearerFormat": "JWT"
-      },
-      "ApiKey": {
-        "type": "apiKey",
-        "description": "API key de cliente máquina.",
-        "name": "X-Api-Key",
-        "in": "header"
       }
     }
   },
   "security": [
     {
       "Bearer": [ ]
-    },
-    {
-      "ApiKey": [ ]
     }
   ],
   "tags": [
     {
-      "name": "Webhooks"
+      "name": "Loopa · Tiempo real"
     },
     {
-      "name": "Payments"
+      "name": "Loopa · Autenticación"
     },
     {
-      "name": "Beneficiaries"
+      "name": "Loopa · Comercio"
     },
     {
-      "name": "Accounts"
+      "name": "Loopa · Productos"
     },
     {
-      "name": "Admin"
+      "name": "Loopa · Público"
     },
     {
-      "name": "Auth (solo desarrollo)"
+      "name": "Loopa · Ventas"
+    },
+    {
+      "name": "Loopa · Tesorería"
+    },
+    {
+      "name": "Loopa · Webhooks"
+    },
+    {
+      "name": "Loopa · Sincronización"
+    },
+    {
+      "name": "Loopa · Soporte"
     }
   ]
 }

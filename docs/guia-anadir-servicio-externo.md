@@ -5,7 +5,7 @@ Añadir un servicio nuevo (correo, SMS, KYC, CRM, pasarela, antifraude externo�
 Cada instancia recibe un `ExternalServiceContext` con:
 
 - su **propio `HttpClient` endurecido**: allowlist de hosts, anti-SSRF, TLS 1.2+, timeouts, circuit breaker y reintentos solo en operaciones idempotentes;
-- **sus propios secretos**: solo puede leer `services/{nombre}/…` dentro de su entorno, nunca las credenciales del banco ni las de otro servicio;
+- **sus propios secretos**: solo puede leer `services/{nombre}/…` dentro de su entorno, nunca las credenciales de SuiteCRM ni las de otro servicio;
 - su sección de configuración `Settings` y su autenticación saliente (`None`, `ApiKey`, `OAuth2ClientCredentials`).
 
 ## Paso 1 · Crea la clase
@@ -96,8 +96,8 @@ var result = await kyc.ExecuteAsync(new ExternalServiceRequest("verify-identity"
     new Dictionary<string, string> { ["documentNumber"] = doc }), ct);
 ```
 
-Si el servicio es de tipo `Alerting`, `AlertNotifier` lo usa automáticamente para todas las alertas (conciliación, kill switch, certificados, reutilización de tokens…). El ejemplo `SignedWebhookService` (`Type: signed-webhook`, `Settings:Kind: Alerting`) envía las alertas firmadas a Slack/Teams mediante un relay, a PagerDuty o a tu SIEM.
+Si el servicio es de tipo `Alerting`, `AlertNotifier` lo usa automáticamente para todas las alertas (ventas en revisión, pagos no aplicados, certificados, reutilización de tokens…). El ejemplo `SignedWebhookService` (`Type: signed-webhook`, `Settings:Kind: Alerting`) envía las alertas firmadas a Slack/Teams mediante un relay, a PagerDuty o a tu SIEM.
 
 ## Paso 5 · Pruébalo
 
-Copia el patrón de `RealBankAdapterTests`: crea el `ExternalServiceContext` con un `HttpClient` sobre un `HttpMessageHandler` falso y verifica el mapeo de solicitud y respuesta, los errores y que no se registren datos sensibles. `ArchitectureTests.Every_external_service_type_is_discoverable` sirve de modelo para comprobar que el registro encuentra tu tipo.
+Copia el patrón de `SuiteCrmClientTests`: crea el `ExternalServiceContext` con un `HttpClient` sobre un `HttpMessageHandler` falso y verifica el mapeo de solicitud y respuesta, los errores y que no se registren datos sensibles. `ArchitectureTests.Every_external_service_type_is_discoverable` sirve de modelo para comprobar que el registro encuentra tu tipo.

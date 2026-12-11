@@ -25,6 +25,15 @@ jobs:
   build-test:
     name: Build, tests y SCA (NuGet audit)
     runs-on: ubuntu-latest
+    services:
+      # Redis real: las pruebas de Redis corren contra él además de contra el modo memoria (AGP_TEST_REDIS).
+      redis:
+        image: redis:7.4.2-alpine
+        ports: [ "6379:6379" ]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      AGP_TEST_REDIS: "localhost:6379"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4

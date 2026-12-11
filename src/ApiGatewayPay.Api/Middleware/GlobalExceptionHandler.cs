@@ -1,7 +1,6 @@
 using ApiGatewayPay.Core.Common;
-using ApiGatewayPay.Core.Ports.Backend;
-using ApiGatewayPay.Core.Ports.Bank;
 using ApiGatewayPay.Core.Ports.Persistence;
+using ApiGatewayPay.Core.Ports.Webhooks;
 using Microsoft.AspNetCore.Diagnostics;
 
 namespace ApiGatewayPay.Api.Middleware;
@@ -17,7 +16,6 @@ public sealed class GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logge
             WebhookVerificationException e => LogWebhook(e),
             BadHttpRequestException { StatusCode: 413 } => (413, "payload_too_large", "El cuerpo de la petición excede el tamaño permitido."),
             BadHttpRequestException => (400, "invalid_request", "Petición mal formada o con campos no permitidos."),
-            BankUnavailableException or BankIntegrityException => (503, "bank_unavailable", "El banco no está disponible. Intente más tarde."),
             BackendUnavailableException => (503, "backend_unavailable", "Servicio temporalmente no disponible."),
             ConcurrencyConflictException => (409, "concurrent_modification", "El recurso fue modificado por otra operación. Reintente."),
             OperationCanceledException when context.RequestAborted.IsCancellationRequested => (499, "client_closed_request", "Petición cancelada."),

@@ -1,40 +1,248 @@
-### ApiGatewayPay - peticiones de ejemplo (Visual Studio / VS Code REST Client)
-### 1) Arranque: dotnet run --project src/ApiGatewayPay.Api
-### 2) Código TOTP: pwsh ./tools/Get-Totp.ps1 -User maker@tenant-a
-### 3) Pegue el access_token en @token. Contraseña de todos los usuarios de desarrollo: DevOnly-Sandbox-2026!
+### =============================================================================================
+### ApiGatewayPay (Loopa) - recorrido de pruebas manuales, en orden.
+### Visual Studio 2022 (17.12 o superior) o VS Code con la extensión "REST Client".
+### Antes: configure SuiteCRM con dotnet user-secrets y arranque la API (ver README, "Arranque rápido").
+### Ejecute las peticiones en orden: cada una reutiliza el token y los ids de las anteriores.
+### Montos en CENTAVOS de COP: 2500000 = $25.000.
+### El access token dura 5 minutos: si recibe 401, vuelva a ejecutar "1.1 Login".
+### =============================================================================================
 
 @base = http://localhost:8080
-@token = PEGUE_AQUI_EL_ACCESS_TOKEN
-@otp = 000000
+@usuario = <usuario de SuiteCRM>
+@clave = <contraseña>
+@comercio = <id del comercio en Accounts>
 
-### Login con MFA (password + TOTP)
-POST {{base}}/v1/auth/token
-Content-Type: application/x-www-form-urlencoded
-
-grant_type=password&username=maker%40tenant-a&password=DevOnly-Sandbox-2026!&otp={{otp}}
-
-### Registrar beneficiario (requiere MFA reciente)
-POST {{base}}/v1/beneficiaries
-Authorization: Bearer {{token}}
-Content-Type: application/json
-
-{ "displayName": "Proveedor SAS", "bankCode": "1007", "accountType": "savings", "accountNumber": "1234567890" }
-
-### Crear pago (Idempotency-Key obligatoria)
-POST {{base}}/v1/payments
-Authorization: Bearer {{token}}
-Content-Type: application/json
-Idempotency-Key: demo-pago-0000000001
-
-{ "beneficiaryId": "00000000-0000-0000-0000-000000000000", "amountMinor": 15000000, "currency": "COP", "reference": "Factura 1001" }
-
-### Listar pagos
-GET {{base}}/v1/payments?limit=10
-Authorization: Bearer {{token}}
-
-### Saldo (alias opaco de la cuenta)
-GET {{base}}/v1/accounts/ops-cop/balance
-Authorization: Bearer {{token}}
-
-### Salud
+### ---------------------------------------------------------------------------------------------
+### 0. Salud (sin token). /ready debe mostrar "suitecrm": Healthy.
+### ---------------------------------------------------------------------------------------------
 GET {{base}}/ready
+
+### ---------------------------------------------------------------------------------------------
+### 1.1 Login. Devuelve access_token (5 min), refresh_token y comercio_id. SuiteCRM decide si el usuario puede ver ese comercio.
+### ---------------------------------------------------------------------------------------------
+# @name login
+POST {{base}}/api/v1/auth/login
+Content-Type: application/json
+
+{ "username": "{{usuario}}", "password": "{{clave}}", "comercio_id": "{{comercio}}" }
+
+### 1.2 Renovar el token. El refresh_token usado deja de servir: reutilizarlo cierra la sesión (detección de robo).
+# @name refresh
+POST {{base}}/api/v1/auth/refresh
+Content-Type: application/json
+
+{ "refresh_token": "{{login.response.body.$.refresh_token}}" }
+
+### ---------------------------------------------------------------------------------------------
+### 2.1 Parametrización del comercio (feature flags, pasarela, facturación, offline, plan).
+### ---------------------------------------------------------------------------------------------
+GET {{base}}/api/v1/comercio/parametrizacion
+Authorization: Bearer {{login.response.body.$.access_token}}
+
+### 2.2 Paquete offline. X-Device-Key = clave pública P-256 del dispositivo (base64url SPKI).
+###     Esta es una clave de PRUEBA, no de un dispositivo real. La respuesta viene cifrada para esa clave.
+GET {{base}}/api/v1/comercio/offline-bundle
+Authorization: Bearer {{login.response.body.$.access_token}}
+X-Device-Key: MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q
+
+### ---------------------------------------------------------------------------------------------
+### 3.1 Productos del comercio (paginado). Filtro opcional: &activo=true
+### ---------------------------------------------------------------------------------------------
+GET {{base}}/api/v1/productos?pagina=1&limite=20
+Authorization: Bearer {{login.response.body.$.access_token}}
+
+### 3.2 Crear producto en AOS_Products del comercio. Si el rol del usuario en SuiteCRM no lo permite → 403 forbidden.
+# @name crearProducto
+POST {{base}}/api/v1/productos
+Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+
+{ "nombre": "Café de prueba 300g", "sku": "PRUEBA-001", "tipo": "bien", "precioMinor": 1750000, "costoMinor": 1000000,
+  "porcentajeIva": 19, "stock": 50, "controlaStock": true, "activo": true }
+
+### 3.3 Reemplazar el producto (PUT envía el producto completo). Para retirarlo: "activo": false.
+PUT {{base}}/api/v1/productos/{{crearProducto.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+
+{ "nombre": "Café de prueba 300g", "sku": "PRUEBA-001", "tipo": "bien", "precioMinor": 1800000, "costoMinor": 1000000,
+  "porcentajeIva": 19, "stock": 50, "controlaStock": true, "activo": true }
+
+### ---------------------------------------------------------------------------------------------
+### 4. Micrositio público (sin token). slug = slug_url_c de un LP_PerfilEmpresa con publicado_c = 1.
+### ---------------------------------------------------------------------------------------------
+GET {{base}}/api/public/v1/perfil/<slug-del-comercio>
+
+### ---------------------------------------------------------------------------------------------
+### 5.1 Venta en efectivo por monto directo. Nace "pagado" con su Ingreso en LP_Pagos. Devuelve el cambio.
+###     Idempotency-Key: cámbiela (p. ej. ...0002) para crear OTRA venta.
+### ---------------------------------------------------------------------------------------------
+# @name ventaEfectivo
+POST {{base}}/api/v1/ventas
+Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+Idempotency-Key: prueba-venta-efectivo-0001
+
+{ "tipoPago": "efectivo", "montoMinor": 2500000, "efectivoRecibidoMinor": 3000000 }
+
+### 5.2 La MISMA petición otra vez: devuelve la misma venta (cabecera Idempotent-Replayed: true), no crea otra.
+POST {{base}}/api/v1/ventas
+Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+Idempotency-Key: prueba-venta-efectivo-0001
+
+{ "tipoPago": "efectivo", "montoMinor": 2500000, "efectivoRecibidoMinor": 3000000 }
+
+### 5.3 Venta con catálogo: precio e IVA salen del producto en SuiteCRM (nunca del cliente). Descuenta inventario.
+POST {{base}}/api/v1/ventas
+Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+Idempotency-Key: prueba-venta-catalogo-0001
+
+{ "tipoPago": "efectivo", "items": [ { "productoId": "{{crearProducto.response.body.$.id}}", "cantidad": 2 } ], "efectivoRecibidoMinor": 5000000 }
+
+### 5.4 Venta con QR Bre-B: queda "pendiente" con el QR de cobro (pasarela simulada en desarrollo).
+###     El pago se confirma con el webhook firmado (Send-LoopaWebhook, guía de SuiteCRM, sección 14).
+# @name ventaQr
+POST {{base}}/api/v1/ventas
+Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+Idempotency-Key: prueba-venta-qr-0001
+
+{ "tipoPago": "qr_breb", "montoMinor": 5000000 }
+
+### 5.5 Estado de la venta QR (polling de la app): "pendiente" hasta que llegue el webhook; "pagado" después.
+GET {{base}}/api/v1/ventas/{{ventaQr.response.body.$.id}}/estado
+Authorization: Bearer {{login.response.body.$.access_token}}
+
+### 5.6 Avisos en tiempo real (Server-Sent Events). La respuesta queda abierta y muestra "venta.pagada" cuando llega el
+###     webhook. El cliente REST espera a que se cierre (vence con el access token, 5 min): para verlo en vivo use
+###     curl.exe -N -H "Authorization: Bearer <token>" http://localhost:8080/api/v1/eventos
+GET {{base}}/api/v1/eventos
+Authorization: Bearer {{login.response.body.$.access_token}}
+
+### 5.7 Ventas del comercio, las más recientes primero. Filtros opcionales: estado, tipoPago, codigo (texto del nombre).
+GET {{base}}/api/v1/ventas?pagina=1&limite=20
+Authorization: Bearer {{login.response.body.$.access_token}}
+
+### 5.8 Solo las ventas QR pendientes.
+GET {{base}}/api/v1/ventas?estado=pendiente&tipoPago=qr_breb
+Authorization: Bearer {{login.response.body.$.access_token}}
+
+### 5.9 Detalle de la venta en efectivo (5.1): totales, origen, facturada e ítems.
+GET {{base}}/api/v1/ventas/{{ventaEfectivo.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.access_token}}
+
+### 5.10 Editar el código (name) de una venta. Solo se editan "codigo" y "estado"; los montos no.
+PATCH {{base}}/api/v1/ventas/{{ventaEfectivo.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+
+{ "codigo": "VTA-MESA-4" }
+
+### 5.11 Una venta QR no se marca pagada a mano: 422 qr_payment_not_confirmed (la confirma la pasarela).
+PATCH {{base}}/api/v1/ventas/{{ventaQr.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+
+{ "estado": "pagado" }
+
+### 5.12 Venta de prueba para eliminar.
+# @name ventaBorrar
+POST {{base}}/api/v1/ventas
+Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+Idempotency-Key: prueba-venta-borrar-0001
+
+{ "tipoPago": "nequi", "montoMinor": 900000 }
+
+### 5.13 Eliminarla (204). Después, GET /api/v1/ventas/{id} responde 404.
+DELETE {{base}}/api/v1/ventas/{{ventaBorrar.response.body.$.id}}
+Authorization: Bearer {{login.response.body.$.access_token}}
+
+### ---------------------------------------------------------------------------------------------
+### 6. Factura electrónica de la venta en efectivo (proveedor DIAN simulado en desarrollo).
+###    Requiere en la parametrización del comercio fe_habilitada_c = 1 y una resolución vigente.
+###    Con "PENDIENTE" en el nombre, el simulador la deja en Procesando (202) hasta su aviso a /api/v1/webhooks/facturacion.
+### ---------------------------------------------------------------------------------------------
+POST {{base}}/api/v1/ventas/{{ventaEfectivo.response.body.$.id}}/facturar-electronica
+Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+
+{ "tipoIdentificacion": "NIT", "numeroIdentificacion": "900123456", "digitoVerificacion": "8",
+  "nombre": "Cliente de Prueba SAS", "correo": "facturas@cliente-prueba.example", "regimen": "responsable_iva" }
+
+### ---------------------------------------------------------------------------------------------
+### 7.1 Movimientos de tesorería (si SuiteCRM se los muestra al usuario). Filtros: tipo=ingreso|egreso|transferencia_pasarela, desde, hasta
+### ---------------------------------------------------------------------------------------------
+GET {{base}}/api/v1/pagos?tipo=ingreso&pagina=1&limite=20
+Authorization: Bearer {{login.response.body.$.access_token}}
+
+### 7.2 Registrar un egreso. Los ingresos no se registran aquí: nacen de las ventas.
+POST {{base}}/api/v1/pagos
+Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+Idempotency-Key: prueba-egreso-0001
+
+{ "tipo": "egreso", "medioPago": "efectivo", "montoMinor": 1200000, "concepto": "Compra de insumos (prueba)" }
+
+### ---------------------------------------------------------------------------------------------
+### 8. Sincronización offline: ventas hechas sin conexión. Un resultado por venta.
+###    La primera cuadra con el catálogo (2 × $18.000 + IVA 19 % = $42.840) → "sincronizada".
+###    La segunda usó un precio viejo → se registra igual pero en "conflicto" (price_changed).
+###    uuidOffline: cámbielos para registrar ventas nuevas; repetidos → "duplicada".
+### ---------------------------------------------------------------------------------------------
+POST {{base}}/api/v1/sync/offline-batch
+Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+
+{ "ventas": [
+  { "uuidOffline": "3f1c2b4a-5d6e-4f70-8a9b-0c1d2e3f4a01", "fechaCreacionDispositivo": "{{$datetime iso8601}}", "tipoPago": "efectivo",
+    "items": [ { "productoId": "{{crearProducto.response.body.$.id}}", "descripcion": "Café de prueba 300g", "cantidad": 2, "precioUnitarioMinor": 1800000, "porcentajeIva": 19 } ],
+    "montoCobradoMinor": 4284000 },
+  { "uuidOffline": "3f1c2b4a-5d6e-4f70-8a9b-0c1d2e3f4a02", "fechaCreacionDispositivo": "{{$datetime iso8601}}", "tipoPago": "nequi", "qrBloqueado": true,
+    "items": [ { "productoId": "{{crearProducto.response.body.$.id}}", "descripcion": "Café de prueba 300g", "cantidad": 1, "precioUnitarioMinor": 1600000, "porcentajeIva": 19 } ],
+    "montoCobradoMinor": 1904000 }
+] }
+
+### ---------------------------------------------------------------------------------------------
+### 9.1 Crear un caso de soporte (Cases). prioridad: alta | media | baja.
+### ---------------------------------------------------------------------------------------------
+POST {{base}}/api/v1/casos
+Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+
+{ "asunto": "Caso de prueba del gateway", "descripcion": "Prueba manual.\nSegunda línea de la descripción.", "prioridad": "media" }
+
+### 9.2 Casos del comercio, los más recientes primero.
+GET {{base}}/api/v1/casos?pagina=1&limite=20
+Authorization: Bearer {{login.response.body.$.access_token}}
+
+### ---------------------------------------------------------------------------------------------
+### 10. Cerrar sesión. Ejecute antes "1.1 Login" (si usó 1.2, el refresh_token del login ya no vale).
+### ---------------------------------------------------------------------------------------------
+POST {{base}}/api/v1/auth/logout
+Content-Type: application/json
+
+{ "refresh_token": "{{login.response.body.$.refresh_token}}" }
+
+### ---------------------------------------------------------------------------------------------
+### 11. Comprobaciones de seguridad (deben FALLAR).
+### ---------------------------------------------------------------------------------------------
+### 11.1 Sin token → 401 unauthenticated
+GET {{base}}/api/v1/productos
+
+### 11.2 Venta sin Idempotency-Key → 400 invalid_idempotency_key
+POST {{base}}/api/v1/ventas
+Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+
+{ "tipoPago": "efectivo", "montoMinor": 100000 }
+
+### 11.3 Campo no permitido (asignación masiva) → 400 invalid_request
+POST {{base}}/api/v1/ventas
+Authorization: Bearer {{login.response.body.$.access_token}}
+Content-Type: application/json
+Idempotency-Key: prueba-seguridad-0001
+
+{ "tipoPago": "efectivo", "montoMinor": 100000, "estado": "pagado" }
