@@ -29,8 +29,54 @@ public sealed class SuiteCrmIdentityGateway(SuiteCrmTokenClient tokens, SuiteCrm
         if (!JsonApi.IsValidId(userId))
             throw new SuiteCrmContractException("El access token de SuiteCRM no identifica al usuario (claim sub).");
 
-        var commerce = await ReadCommerceAsync(clients.ForAccessToken(token.AccessToken), commerceId, ct);
+        var userClient = clients.ForAccessToken(token.AccessToken);
+        var commerce = string.IsNullOrWhiteSpace(commerceId)
+            ? await ResolveUserCommerceAsync(userClient, userId!, ct)
+            : await ReadCommerceAsync(userClient, commerceId, ct);
         return new LoopaSignIn(userId!, commerce, await SuiteCrmUserCredential.ProtectAsync(protector, token, ct));
+    }
+
+    /// <summary>
+    /// Resuelve automáticamente el comercio (Accounts) del usuario autenticado usando su propio token de SuiteCRM:
+    /// 1) Cuentas donde assigned_user_id == userId, priorizando la que tenga LP_LP_Parametrizacion.
+    /// 2) Respaldo: cuentas visibles para el usuario bajo SecuritySuite, priorizando la que tenga LP_LP_Parametrizacion.
+    /// </summary>
+    private static async Task<LoopaCommerce?> ResolveUserCommerceAsync(ISuiteCrmClient client, string userId, CancellationToken ct)
+    {
+        try
+        {
+            var owned = (await client.ListAsync(LoopaModule.Comercios,
+                new SuiteCrmQuery().Where("assigned_user_id", SuiteCrmOperator.Eq, userId).Page(1, 10), ct)).Items;
+            if (await PickConfiguredAsync(client, owned, ct) is { } ownedConfigured)
+                return ToCommerce(ownedConfigured);
+
+            var visible = (await client.ListAsync(LoopaModule.Comercios, new SuiteCrmQuery().Page(1, 10), ct)).Items;
+            if (await PickConfiguredAsync(client, visible, ct) is { } visibleConfigured)
+                return ToCommerce(visibleConfigured);
+
+            var fallback = owned.FirstOrDefault() ?? visible.FirstOrDefault();
+            return fallback is null ? null : ToCommerce(fallback);
+        }
+        catch (AppException ex) when (ex.Kind is ErrorKind.Forbidden or ErrorKind.NotFound)
+        {
+            return null;
+        }
+    }
+
+    private static async Task<SuiteCrmRecord?> PickConfiguredAsync(ISuiteCrmClient client, IReadOnlyList<SuiteCrmRecord> accounts, CancellationToken ct)
+    {
+        foreach (var account in accounts)
+        {
+            try
+            {
+                var related = await client.ListRelatedAsync(LoopaRelationship.ComercioParametrizacion, account.Id, ct);
+                if (related.Count > 0) return account;
+            }
+            catch (AppException ex) when (ex.Kind is ErrorKind.Forbidden or ErrorKind.NotFound)
+            {
+            }
+        }
+        return null;
     }
 
     /// <returns>null si el comercio no existe o SuiteCRM no le permite al usuario verlo.</returns>
@@ -46,7 +92,9 @@ public sealed class SuiteCrmIdentityGateway(SuiteCrmTokenClient tokens, SuiteCrm
         {
             return null;
         }
-        return account is null ? null
-            : new LoopaCommerce(account.Id, account.GetString("name") ?? "", account.GetString(SecurityGroupField), account.GetString("estado_comercio_c"));
+        return account is null ? null : ToCommerce(account);
     }
+
+    private static LoopaCommerce ToCommerce(SuiteCrmRecord account) =>
+        new(account.Id, account.GetString("name") ?? "", account.GetString(SecurityGroupField), account.GetString("estado_comercio_c"));
 }

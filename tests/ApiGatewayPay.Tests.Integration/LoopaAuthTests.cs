@@ -61,10 +61,15 @@ public class LoopaAuthTests(LoopaApiFactory factory) : IClassFixture<LoopaApiFac
     }
 
     [Fact]
-    public async Task The_commerce_is_required()
+    public async Task Login_without_commerce_resolves_the_users_commerce()
     {
         var response = await factory.Anonymous().PostAsJsonAsync("/api/v1/auth/login", new { username = "cajero@espiga", password = FakeSuiteCrm.Password });
-        Assert.Equal((HttpStatusCode.BadRequest, "validation_failed"), (response.StatusCode, await response.CodeAsync()));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.JsonAsync();
+        Assert.Equal(LoopaApiFactory.AccountId, body.GetProperty("comercio_id").GetString());
+
+        var denied = await factory.Anonymous().PostAsJsonAsync("/api/v1/auth/login", new { username = "externo@otro", password = FakeSuiteCrm.Password });
+        Assert.Equal((HttpStatusCode.Forbidden, "commerce_not_allowed"), (denied.StatusCode, await denied.CodeAsync()));
     }
 
     [Fact]

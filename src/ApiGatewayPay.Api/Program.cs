@@ -140,7 +140,7 @@ var origins = config.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
 builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
 {
     if (origins.Length == 0) return;
-    p.WithOrigins(origins).WithMethods("GET", "POST", "PUT")
+    p.WithOrigins(origins).WithMethods("GET", "POST", "PUT", "PATCH", "DELETE")
         .WithHeaders("Authorization", "Content-Type", "Idempotency-Key", LoopaCommerceEndpoints.DeviceKeyHeader, CorrelationContext.HeaderName)
         .WithExposedHeaders(CorrelationContext.HeaderName, "Idempotent-Replayed")
         .SetPreflightMaxAge(TimeSpan.FromMinutes(10));
@@ -230,6 +230,7 @@ app.MapLoopaWebhookEndpoints();
 app.MapLoopaEventEndpoints();
 app.MapLoopaSyncEndpoints();
 app.MapLoopaCaseEndpoints();
+app.MapLoopaPortalAndCrmEndpoints();
 if (openApiEnabled) app.MapOpenApi("/openapi/{documentName}.json").AllowAnonymous();
 
 app.Lifetime.ApplicationStarted.Register(() => app.Logger.LogInformation(

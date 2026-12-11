@@ -17,14 +17,15 @@ public sealed class RedisLoopaSessionStore(IRedisStore redis, TimeProvider time)
     {
         var key = RedisKeys.Session(session.Id);
         return redis.CommitAsync(new RedisTransaction()
-            .SetHash(key, ("user", session.UserId), ("commerce", session.CommerceId), ("securityGroup", session.SecurityGroupId ?? ""),
+            .SetHash(key, ("user", session.UserId), ("username", session.Username ?? ""), ("commerce", session.CommerceId), ("commerceName", session.CommerceName ?? ""),
+                ("securityGroup", session.SecurityGroupId ?? ""),
                 ("credential", backendCredential), ("version", "1"), ("expiresAt", RedisFormat.Date(session.ExpiresAt)))
             .Expire(key, session.ExpiresAt - time.GetUtcNow().UtcDateTime));
     }
 
     public async Task<LoopaSession?> GetActiveAsync(Guid sessionId, CancellationToken ct) =>
         await ActiveAsync(sessionId) is { } s
-            ? new LoopaSession(sessionId, s["user"], s["commerce"], RedisFormat.Optional(s, "securityGroup"), RedisFormat.ParseDate(s["expiresAt"]))
+            ? new LoopaSession(sessionId, s["user"], s["commerce"], RedisFormat.Optional(s, "securityGroup"), RedisFormat.ParseDate(s["expiresAt"]), RedisFormat.Optional(s, "commerceName"), RedisFormat.Optional(s, "username"))
             : null;
 
     public Task RevokeAsync(Guid sessionId, CancellationToken ct) => redis.CommitAsync(new RedisTransaction().Delete(RedisKeys.Session(sessionId)));

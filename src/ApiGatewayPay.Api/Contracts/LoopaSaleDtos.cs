@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using ApiGatewayPay.Api.Endpoints;
 using ApiGatewayPay.Core.Domain.Loopa;
 using ApiGatewayPay.Core.UseCases.Loopa;
 
@@ -43,6 +44,8 @@ public sealed record VentaRequest : IValidatableObject
     [Range(1, 99_999_999_999_999)] public long? EfectivoRecibidoMinor { get; init; }
     /// <summary>Foto opcional del comprobante (Nequi, Daviplata, transferencia), ya almacenada.</summary>
     [StringLength(2048)] public string? ComprobanteUrl { get; init; }
+    [StringLength(64)] public string? ClienteId { get; init; }
+    public ClienteUpsertRequest? Cliente { get; init; }
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
@@ -90,10 +93,14 @@ public sealed record TotalesResponse(long SubtotalMinor, long DescuentoMinor, lo
 /// <param name="Payload">Cadena EMVCo del QR Bre-B: la app la convierte en imagen.</param>
 public sealed record QrResponse(string Payload, DateTime ExpiraEn);
 
-public sealed record VentaResponse(string Id, string Codigo, string Estado, string TipoPago, TotalesResponse Totales, QrResponse? Qr, long? CambioMinor)
+public sealed record VentaResponse(
+    string Id, string Codigo, string Estado, string TipoPago, TotalesResponse Totales, QrResponse? Qr, long? CambioMinor,
+    string? ClienteId = null, string? ClienteNombre = null)
 {
-    public static VentaResponse From(SaleResult r) => new(r.SaleId, r.Code, SaleApiValues.Status(r.Status), SaleApiValues.Method(r.Method),
-        TotalesResponse.From(r.Totals), r.Qr is { } qr ? new QrResponse(qr.Payload, qr.ExpiresAt) : null, r.ChangeMinor);
+    public static VentaResponse From(SaleResult r, string? clienteId = null, string? clienteNombre = null) =>
+        new(r.SaleId, r.Code, SaleApiValues.Status(r.Status), SaleApiValues.Method(r.Method),
+            TotalesResponse.From(r.Totals), r.Qr is { } qr ? new QrResponse(qr.Payload, qr.ExpiresAt) : null, r.ChangeMinor,
+            clienteId, clienteNombre);
 }
 
 public sealed record VentaEstadoResponse(string Id, string Codigo, string Estado, string? TipoPago, long? TotalMinor, QrResponse? Qr, DateTime? ActualizadoEn)
@@ -109,14 +116,15 @@ public sealed record VentaEstadoResponse(string Id, string Codigo, string Estado
 /// <param name="Items">Solo en el detalle (GET /api/v1/ventas/{id}).</param>
 public sealed record VentaDetalleResponse(
     string Id, string Codigo, string? Estado, string? TipoPago, TotalesResponse Totales, bool Facturada, string? Origen, DateTime? Fecha,
-    QrResponse? Qr, DateTime? ActualizadoEn, IReadOnlyList<VentaLineaResponse>? Items)
+    QrResponse? Qr, DateTime? ActualizadoEn, IReadOnlyList<VentaLineaResponse>? Items,
+    string? ClienteId = null, string? ClienteNombre = null)
 {
     /// <summary>El QR solo se devuelve mientras la venta espera el pago.</summary>
     public static VentaDetalleResponse From(SaleSummary s, IReadOnlyList<SaleLine>? lines = null) => new(
         s.SaleId, s.Code, s.Status is { } status ? SaleApiValues.Status(status) : null, s.Method is { } m ? SaleApiValues.Method(m) : null,
         TotalesResponse.From(s.Totals), s.Invoiced, s.Origin, s.SoldAt,
         s.Status == SaleStatus.Pending && s.Qr is { } qr ? new QrResponse(qr.Payload, qr.ExpiresAt) : null, s.UpdatedAt,
-        lines?.Select(VentaLineaResponse.From).ToList());
+        lines?.Select(VentaLineaResponse.From).ToList(), s.ClienteId, s.ClienteNombre);
 }
 
 public sealed record VentaLineaResponse(string? ProductoId, string Descripcion, decimal Cantidad, long PrecioUnitarioMinor, decimal PorcentajeIva, long SubtotalMinor)

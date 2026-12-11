@@ -5,7 +5,7 @@ namespace ApiGatewayPay.Api.Contracts;
 /// <summary>GET /api/v1/comercio/parametrizacion: feature flags, modo de ventas, credenciales públicas y plan. Montos en centavos.</summary>
 public sealed record ParametrizacionResponse(
     string ComercioId, PasarelaResponse Pasarela, FacturacionResponse Facturacion, VentasResponse Ventas, IaResponse Ia,
-    OfflineResponse Offline, PlanResponse Plan)
+    OfflineResponse Offline, PlanResponse Plan, ComercioResumenResponse? Comercio = null)
 {
     public const string Currency = "COP";
 
@@ -17,8 +17,16 @@ public sealed record ParametrizacionResponse(
         new VentasResponse(s.Sales.CatalogEnabled, s.Sales.InventoryControl, s.Sales.Mode, s.Sales.TipsEnabled, s.Sales.DiscountsEnabled),
         new IaResponse(s.Ai.Enabled, s.Ai.Provider, s.Ai.MonthlyQuota, s.Ai.CatalogAssistant),
         new OfflineResponse(s.Offline.Enabled, s.Offline.QrMethods, s.Offline.MaxAmountMinor, Currency),
-        new PlanResponse(s.Plan.BusinessType, s.Plan.Plan, s.Plan.ExpiresOn));
+        new PlanResponse(s.Plan.BusinessType, s.Plan.Plan, s.Plan.ExpiresOn),
+        s.Commerce is { } c
+            ? new ComercioResumenResponse(c.Nombre, c.RazonSocial, c.TipoIdentificacion, c.NumeroIdentificacion, c.DigitoVerificacion,
+                c.RegimenTributario, c.Estado, c.Whatsapp, c.Ciudad, c.Telefono, c.Email, c.Direccion, c.Slug)
+            : null);
 }
+
+public sealed record ComercioResumenResponse(
+    string Nombre, string? RazonSocial, string? TipoIdentificacion, string? NumeroIdentificacion, string? DigitoVerificacion,
+    string? RegimenTributario, string? Estado, string? Whatsapp, string? Ciudad, string? Telefono, string? Email, string? Direccion, string? Slug);
 
 public sealed record PasarelaResponse(bool Habilitada, string? MerchantId, string? LlavePublica, string? Ambiente, string? LlaveBrebEnmascarada);
 

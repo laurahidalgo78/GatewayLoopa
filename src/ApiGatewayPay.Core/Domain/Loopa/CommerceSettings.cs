@@ -12,7 +12,23 @@ public sealed record CommerceSettings(
     SalesSettings Sales,
     AiSettings Ai,
     OfflineSettings Offline,
-    PlanSettings Plan);
+    PlanSettings Plan,
+    CommerceSummary? Commerce = null);
+
+public sealed record CommerceSummary(
+    string Nombre,
+    string? RazonSocial,
+    string? TipoIdentificacion,
+    string? NumeroIdentificacion,
+    string? DigitoVerificacion,
+    string? RegimenTributario,
+    string? Estado,
+    string? Whatsapp,
+    string? Ciudad,
+    string? Telefono,
+    string? Email,
+    string? Direccion,
+    string? Slug);
 
 /// <param name="BrebKeyMasked">Llave Bre-B enmascarada: el número personal nunca se muestra completo.</param>
 public sealed record PaymentGatewaySettings(bool Enabled, string? MerchantId, string? PublicKey, string? Environment, string? BrebKeyMasked);

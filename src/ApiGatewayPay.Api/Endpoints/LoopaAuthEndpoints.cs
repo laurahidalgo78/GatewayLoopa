@@ -1,10 +1,12 @@
 using ApiGatewayPay.Api.Contracts;
 using ApiGatewayPay.Api.Middleware;
 using ApiGatewayPay.Api.Security;
+using ApiGatewayPay.Core.Common;
+using ApiGatewayPay.Infrastructure.SuiteCrm;
 
 namespace ApiGatewayPay.Api.Endpoints;
 
-/// <summary>Autenticación de Loopa (documento técnico §6): login contra SuiteCRM, refresh con rotación y logout.</summary>
+/// <summary>Autenticación de Loopa (documento técnico §6): login contra SuiteCRM, refresh con rotación, cambio de clave y logout.</summary>
 public static class LoopaAuthEndpoints
 {
     public static void MapLoopaAuthEndpoints(this IEndpointRouteBuilder app)
@@ -13,14 +15,36 @@ public static class LoopaAuthEndpoints
             .AllowAnonymous().RequireRateLimiting("auth").AddEndpointFilter<ValidationFilter>();
 
         auth.MapPost("/login", Login)
-            .WithSummary("Inicia sesión con el usuario de SuiteCRM; devuelve el JWT del gateway (user_id, rol, comercio y grupo de seguridad)");
+            .WithSummary("Inicia sesión con usuario y contraseña de SuiteCRM; resuelve el comercio y devuelve el JWT del gateway");
         auth.MapPost("/refresh", Refresh).WithSummary("Renueva el JWT; el refresh token se rota en cada uso");
         auth.MapPost("/logout", Logout).WithSummary("Cierra la sesión: revoca los refresh tokens y descarta los tokens de SuiteCRM");
+
+        app.MapPost("/api/v1/auth/cambiar-clave", ChangePassword)
+            .WithTags("Loopa · Autenticación")
+            .RequireAuthorization()
+            .RequireRateLimiting("auth")
+            .AddEndpointFilter<ValidationFilter>()
+            .WithSummary("Cambia la contraseña del usuario autenticado verificando la clave actual contra SuiteCRM");
+    }
+
+    private static async Task<IResult> ChangePassword(
+        LoopaChangePasswordRequest body,
+        HttpContext http,
+        SuiteCrmPasswordService passwordService,
+        CancellationToken ct)
+    {
+        if (body.ConfirmPassword is not null && body.NewPassword != body.ConfirmPassword)
+            throw AppException.Validation("password_mismatch", "La confirmación de la nueva contraseña no coincide.");
+        if (body.NewPassword == body.CurrentPassword)
+            throw AppException.Validation("password_unchanged", "La nueva contraseña debe ser diferente a la actual.");
+
+        await passwordService.ChangePasswordAsync(http.GetLoopaContext(), body.CurrentPassword, body.NewPassword, ct);
+        return TypedResults.Ok(new { message = "Contraseña actualizada correctamente." });
     }
 
     private static async Task<IResult> Login(LoopaLoginRequest body, HttpContext http, LoopaTokenService tokens, CancellationToken ct)
     {
-        var response = await tokens.LoginAsync(body.Username, body.Password, body.ComercioId, ct);
+        var response = await tokens.LoginAsync(body.Username, body.Password, body.ComercioId?.Trim() ?? "", ct);
         // Mismo error para usuario inexistente, contraseña errada o bloqueo temporal (sin enumeración).
         return response is null ? await InvalidGrant(http) : TypedResults.Ok(response);
     }

@@ -61,7 +61,7 @@ public sealed record SaleState(
 /// <param name="SoldAt">Fecha de la venta (fecha_venta_c) o, si falta, la de creación del registro.</param>
 public sealed record SaleSummary(
     string SaleId, string Code, SaleStatus? Status, SalePaymentMethod? Method, SaleTotals Totals, bool Invoiced,
-    string? Origin, DateTime? SoldAt, QrCharge? Qr, DateTime? UpdatedAt);
+    string? Origin, DateTime? SoldAt, QrCharge? Qr, DateTime? UpdatedAt, string? ClienteId = null, string? ClienteNombre = null);
 
 public sealed record SalePage(IReadOnlyList<SaleSummary> Items, int Page, bool HasNext, int TotalPages);
 

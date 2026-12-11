@@ -227,7 +227,11 @@ public sealed class SuiteCrmSalesGateway(SuiteCrmClientFactory clients, ILoopaSe
     private static SaleSummary ToSummary(SuiteCrmRecord r) => new(
         r.Id, r.GetString("name") ?? "", SuiteCrmSaleKeys.ReadStatus(r.GetKey("estado_pago_c")), SuiteCrmSaleKeys.ReadMethod(r.GetKey("tipo_pago_c")),
         Totals(r), r.GetBool("facturada_electronicamente_c") ?? false, r.GetKey("origen_registro_c"),
-        r.GetDateTime("fecha_venta_c") ?? r.GetDateTime("date_entered"), Qr(r), r.GetDateTime("date_modified"));
+        r.GetDateTime("fecha_venta_c") ?? r.GetDateTime("date_entered"), Qr(r), r.GetDateTime("date_modified"),
+        NullIfEmpty(r.GetString("contacts_lp_lp_ventascontacts_ida") ?? r.GetString("contacts_lp_lp_ventas_1contacts_ida")),
+        NullIfEmpty(r.GetString("contacts_lp_lp_ventas_name") ?? r.GetString("contacts_lp_lp_ventas_1_name")));
+
+    private static string? NullIfEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static SaleStatus RequireStatus(SuiteCrmRecord r) => SuiteCrmSaleKeys.ReadStatus(r.GetKey("estado_pago_c"))
         ?? throw new SuiteCrmContractException($"{r.Type}.estado_pago_c: estado desconocido.");

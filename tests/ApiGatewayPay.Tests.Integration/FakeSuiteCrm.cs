@@ -98,6 +98,7 @@ public sealed class FakeSuiteCrm
         return (request.Method.Method, path) switch
         {
             ("GET", AccountPath) => Data(Account),
+            ("GET", "/Api/V8/module/Accounts") => Data(token == UserToken("u-externo") ? "[]" : $"[{Account}]"),
             ("GET", SettingsRelationshipPath) => Data("""[{"type":"LP_LP_Parametrizacion","id":"par-espiga"}]"""),
             ("GET", "/Api/V8/module/LP_LP_Parametrizacion/par-espiga") => Data(Settings),
             ("GET", "/Api/V8/module/LP_LP_PerfilEmpresa") => Data(Profiles(query["filter[slug_url_c][eq]"])),

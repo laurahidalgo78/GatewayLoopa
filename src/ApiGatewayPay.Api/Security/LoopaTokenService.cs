@@ -38,7 +38,8 @@ public sealed record LoopaTokenResponse(
     [property: JsonPropertyName("expires_in")] int ExpiresIn,
     [property: JsonPropertyName("refresh_token")] string RefreshToken,
     [property: JsonPropertyName("scope")] string Scope,
-    [property: JsonPropertyName("comercio_id")] string CommerceId);
+    [property: JsonPropertyName("comercio_id")] string CommerceId,
+    [property: JsonPropertyName("comercio_nombre")] string? CommerceName = null);
 
 /// <summary>
 /// Emisor de tokens de Loopa. El usuario se autentica contra SuiteCRM; el gateway emite su propio JWT (ES256) con user_id,
@@ -127,6 +128,6 @@ public sealed class LoopaTokenService(
             SigningCredentials = new SigningCredentials(signingKey.Key, SecurityAlgorithms.EcdsaSha256),
             Claims = claims,
         });
-        return new LoopaTokenResponse(token, "Bearer", (int)(expires - now).TotalSeconds, refreshToken, AllScopes, session.CommerceId);
+        return new LoopaTokenResponse(token, "Bearer", (int)(expires - now).TotalSeconds, refreshToken, AllScopes, session.CommerceId, session.CommerceName);
     }
 }

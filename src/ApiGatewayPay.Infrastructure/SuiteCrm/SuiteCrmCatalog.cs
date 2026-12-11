@@ -19,6 +19,7 @@ public enum LoopaModule
     FacturasPlan,
     Tareas,
     Casos,
+    Usuarios,
 }
 
 public enum LoopaRelationship
@@ -29,6 +30,7 @@ public enum LoopaRelationship
     VentaItems,
     VentaPagos,
     VentaFacturas,
+    VentaCliente,
 }
 
 public sealed record SuiteCrmRelationshipInfo(LoopaModule From, LoopaModule To, string Name);
@@ -57,6 +59,7 @@ public sealed partial class SuiteCrmCatalog
         [LoopaModule.FacturasPlan] = "AOS_Invoices",
         [LoopaModule.Tareas] = "Tasks",
         [LoopaModule.Casos] = "Cases",
+        [LoopaModule.Usuarios] = "Users",
     };
 
     private static readonly Dictionary<LoopaRelationship, SuiteCrmRelationshipInfo> DefaultRelationships = new()
@@ -67,6 +70,7 @@ public sealed partial class SuiteCrmCatalog
         [LoopaRelationship.VentaItems] = new(LoopaModule.Ventas, LoopaModule.VentaItems, "lp_lp_ventas_lp_lp_ventaitems"),
         [LoopaRelationship.VentaPagos] = new(LoopaModule.Ventas, LoopaModule.Pagos, "lp_lp_ventas_lp_lp_pagos"),
         [LoopaRelationship.VentaFacturas] = new(LoopaModule.Ventas, LoopaModule.FacturacionElectronica, "lp_lp_ventas_lp_lp_facturacionelectronica"),
+        [LoopaRelationship.VentaCliente] = new(LoopaModule.Ventas, LoopaModule.Clientes, "contacts_lp_lp_ventas"),
         // Enlaces nativos del módulo Users (relaciones securitygroups_users y acl_roles_users).
     };
 

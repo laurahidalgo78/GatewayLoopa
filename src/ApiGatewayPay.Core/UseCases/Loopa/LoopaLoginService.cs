@@ -18,7 +18,7 @@ public sealed class LoopaLoginService(ILoopaIdentityGateway identity, ILoopaSess
 
         var commerce = signIn.Commerce
             ?? throw AppException.Forbidden("commerce_not_allowed", "El comercio no existe o el usuario no tiene acceso a él.");
-        var session = new LoopaSession(Guid.NewGuid(), signIn.UserId, commerce.Id, commerce.SecurityGroupId, time.GetUtcNow().UtcDateTime + lifetime);
+        var session = new LoopaSession(Guid.NewGuid(), signIn.UserId, commerce.Id, commerce.SecurityGroupId, time.GetUtcNow().UtcDateTime + lifetime, commerce.Name, username.Trim());
         await sessions.CreateAsync(session, signIn.BackendCredential, ct);
         return session;
     }

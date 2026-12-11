@@ -3,6 +3,7 @@ using ApiGatewayPay.Api.Security;
 using ApiGatewayPay.Core.Common;
 using ApiGatewayPay.Core.Domain.Loopa;
 using ApiGatewayPay.Core.UseCases.Loopa;
+using ApiGatewayPay.Infrastructure.SuiteCrm;
 using Microsoft.AspNetCore.Mvc;
 
 namespace ApiGatewayPay.Api.Endpoints;
@@ -51,13 +52,22 @@ public static class LoopaSaleEndpoints
     }
 
     private static async Task<IResult> Create(VentaRequest body, [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
-        HttpContext http, LoopaSaleService service, CancellationToken ct)
+        HttpContext http, LoopaSaleService service, SuiteCrmCustomerService customers, CancellationToken ct)
     {
         if (!Patterns.IsValidIdempotencyKey(idempotencyKey))
             throw AppException.Validation("invalid_idempotency_key", "Idempotency-Key es obligatoria (16-64 caracteres [A-Za-z0-9_-]); se recomienda un UUID generado en el dispositivo.");
-        var (result, replayed) = await service.CreateAsync(http.GetLoopaContext(), body.ToCommand(idempotencyKey!), ct);
+        var context = http.GetLoopaContext();
+        var (result, replayed) = await service.CreateAsync(context, body.ToCommand(idempotencyKey!), ct);
+        string? clienteId = null;
+        string? clienteNombre = null;
+        if (!replayed && (!string.IsNullOrWhiteSpace(body.ClienteId) || body.Cliente is not null))
+        {
+            var linked = await customers.AttachClienteToVentaAsync(context, result.SaleId, body.ClienteId, body.Cliente?.ToCommand(), ct);
+            clienteId = linked.Id;
+            clienteNombre = linked.NombreCompleto;
+        }
         if (replayed) http.Response.Headers["Idempotent-Replayed"] = "true";
-        return TypedResults.Created((string?)null, VentaResponse.From(result));
+        return TypedResults.Created((string?)null, VentaResponse.From(result, clienteId, clienteNombre));
     }
 
     private static async Task<IResult> GetState(string id, HttpContext http, LoopaSaleService service, CancellationToken ct) =>

@@ -132,6 +132,8 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<ILoopaTreasuryGateway, SuiteCrmTreasuryGateway>();
         services.AddScoped<ILoopaInvoiceGateway, SuiteCrmInvoiceGateway>();
         services.AddScoped<ILoopaCaseGateway, SuiteCrmCaseGateway>();
+        services.AddScoped<SuiteCrmCustomerService>();
+        services.AddScoped<SuiteCrmPasswordService>();
         services.AddScoped<ILoopaInvoiceStore, RedisLoopaInvoiceStore>();
         _ = options.Invoicing.Adapter switch
         {

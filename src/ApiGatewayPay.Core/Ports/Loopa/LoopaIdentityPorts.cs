@@ -21,7 +21,7 @@ public sealed record LoopaSignIn(string UserId, LoopaCommerce? Commerce, string 
 public sealed record LoopaCommerce(string Id, string Name, string? SecurityGroupId, string? Status);
 
 /// <summary>Sesión de un usuario en su comercio activo. Su id (sid) es también la familia de refresh tokens del gateway.</summary>
-public sealed record LoopaSession(Guid Id, string UserId, string CommerceId, string? SecurityGroupId, DateTime ExpiresAt);
+public sealed record LoopaSession(Guid Id, string UserId, string CommerceId, string? SecurityGroupId, DateTime ExpiresAt, string? CommerceName = null, string? Username = null);
 
 /// <param name="Version">Para concurrencia optimista: cada renovación de la credencial la incrementa.</param>
 public sealed record LoopaBackendCredential(string Value, long Version);
